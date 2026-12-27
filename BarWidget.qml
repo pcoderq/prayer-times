@@ -147,8 +147,35 @@ BarWidget {
     return ""
   }
 
+  readonly property bool isDayNow: root.today ? Model.isDaytime(root.today, root.now, root.tzOffsetMinutes) : true
+  property int peekIndex: -1
+
+  function cycleBarStyle() {
+    var idx = Model.BAR_STYLES.indexOf(root.barStyle)
+    var next = Model.BAR_STYLES[(idx + 1) % Model.BAR_STYLES.length]
+    root.save("barStyle", next)
+  }
+
+  function stepPeek(delta) {
+    if (!root.today) return
+    var keys = Model.DISPLAY_KEYS
+    if (root.peekIndex < 0) {
+      var cur = keys.indexOf(root.nextKey)
+      root.peekIndex = cur >= 0 ? cur : 0
+    }
+    var step = delta > 0 ? -1 : 1
+    root.peekIndex = (root.peekIndex + step + keys.length) % keys.length
+    peekResetTimer.restart()
+  }
+
   readonly property string barLabel: {
-    var glyph = "\u{F1827}"
+    var glyph = root.isDayNow ? "\u{F0599}" : "\u{F0594}"
+    if (root.peekIndex >= 0 && root.today) {
+      var pk = Model.DISPLAY_KEYS[root.peekIndex]
+      var pt = root.formatClockString(root.today[pk] || "")
+      if (root.vertical) return glyph
+      return pt !== "" ? glyph + "  " + strings.t("prayer." + pk) + " " + pt : glyph + "  " + strings.t("prayer." + pk)
+    }
     if (root.vertical || root.nextKey === "" || root.barStyle === "icon") return glyph
     var prayerName = strings.t("prayer." + root.nextKey)
     if (root.barStyle === "countdown") {
@@ -530,6 +557,13 @@ BarWidget {
     onTriggered: root.refresh()
   }
 
+  Timer {
+    id: peekResetTimer
+    interval: 4000
+    repeat: false
+    onTriggered: root.peekIndex = -1
+  }
+
   WidgetButton {
     id: button
     anchors.fill: parent
@@ -539,11 +573,18 @@ BarWidget {
     active: root.soon
     activeColor: Commons.Color.accent
     onPressed: function(mouseButton) {
+      root.peekIndex = -1
+      peekResetTimer.stop()
       if (mouseButton === Qt.RightButton) {
         root.refresh()
+      } else if (mouseButton === Qt.MiddleButton) {
+        root.cycleBarStyle()
       } else if (mouseButton === Qt.LeftButton) {
         panel.toggle()
       }
+    }
+    onWheelMoved: function(delta) {
+      root.stepPeek(delta)
     }
   }
 

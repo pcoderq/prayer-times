@@ -215,8 +215,8 @@ Panel {
     owner: prayerPanel.hostWidget || prayerPanel
     open: prayerPanel.opened
     focusTarget: keyboardPanel.loadedContent
-    contentWidth: keyboardPanel.fittedContentWidth(Style.space(360))
-    contentHeight: keyboardPanel.fittedContentHeight(keyboardPanel.loadedContentHeight, Style.space(620))
+    contentWidth: keyboardPanel.fittedContentWidth(Style.space(350))
+    contentHeight: keyboardPanel.fittedContentHeight(keyboardPanel.loadedContentHeight, Style.space(660))
 
     content: PanelKeyCatcher {
       id: keyCatcher
@@ -265,7 +265,7 @@ Panel {
         Column {
           id: column
           width: scroller.width
-          spacing: Style.spacing.panelGap
+          spacing: Style.space(8)
 
           // ---- World Clock-style Centered Hero Header (Sun / Moon)
           Item {
@@ -276,7 +276,7 @@ Panel {
             Column {
               id: heroCenter
               width: parent.width
-              spacing: Style.space(4)
+              spacing: Style.space(2)
 
               Text {
                 id: heroCaption
@@ -319,7 +319,7 @@ Panel {
 
               Row {
                 anchors.horizontalCenter: parent.horizontalCenter
-                spacing: Style.space(10)
+                spacing: Style.space(8)
 
                 Text {
                   anchors.verticalCenter: parent.verticalCenter
@@ -327,15 +327,15 @@ Panel {
                   text: strings.t("hero.word1")
                   color: prayerPanel.foreground
                   font.family: prayerPanel.fontFamily
-                  font.pixelSize: Style.font.title
+                  font.pixelSize: Style.font.subtitle
                   font.bold: true
                 }
 
                 // Dynamic Sun (daytime) or Crescent Moon (nighttime)
                 Item {
                   anchors.verticalCenter: parent.verticalCenter
-                  implicitWidth: Math.round(Style.font.display * 1.25)
-                  implicitHeight: Math.round(Style.font.display * 1.25)
+                  implicitWidth: Math.round(Style.font.title * 1.2)
+                  implicitHeight: Math.round(Style.font.title * 1.2)
 
                   Rectangle {
                     anchors.centerIn: parent
@@ -343,8 +343,8 @@ Panel {
                     height: parent.height
                     radius: width / 2
                     color: prayerPanel.isDayNow
-                      ? Qt.alpha(prayerPanel.daylightDot, 0.14)
-                      : Qt.alpha(prayerPanel.foreground, 0.08)
+                      ? Qt.alpha(prayerPanel.daylightDot, 0.16)
+                      : Qt.alpha(prayerPanel.foreground, 0.10)
                   }
 
                   Text {
@@ -353,7 +353,7 @@ Panel {
                     text: prayerPanel.isDayNow ? "\u{F0599}" : "\u{F0594}"
                     color: prayerPanel.isDayNow ? prayerPanel.daylightDot : prayerPanel.foreground
                     font.family: prayerPanel.fontFamily
-                    font.pixelSize: Style.font.display
+                    font.pixelSize: Style.font.title
                   }
                 }
 
@@ -363,7 +363,7 @@ Panel {
                   text: strings.t("hero.word2")
                   color: prayerPanel.foreground
                   font.family: prayerPanel.fontFamily
-                  font.pixelSize: Style.font.title
+                  font.pixelSize: Style.font.subtitle
                   font.bold: true
                 }
               }
@@ -586,7 +586,7 @@ Panel {
             id: cardsColumn
             visible: !prayerPanel.showingOptions && prayerPanel.h !== null && prayerPanel.h.today !== null
             width: parent.width
-            spacing: Style.spacing.md
+            spacing: Style.space(4)
 
             Repeater {
               model: Model.DISPLAY_KEYS
@@ -617,10 +617,11 @@ Panel {
                 readonly property bool picked: isNotifiable && !prayerPanel.editingLocation && !prayerPanel.viewingTomorrow && prayerPanel.cursorIndex === notifyIdx
                 readonly property real baseFill: isNext ? 0.11 : (isDaytimePrayer ? 0.07 : 0.038)
                 readonly property real fillAlpha: (cardHover.hovered || picked) ? baseFill + 0.045 : baseFill
-                readonly property int pad: Style.space(14)
+                readonly property int padX: Style.space(11)
+                readonly property int padY: Style.space(6)
 
                 width: cardsColumn.width
-                implicitHeight: cardInner.implicitHeight + pad * 2
+                implicitHeight: cardInner.implicitHeight + padY * 2
                 radius: Style.cornerRadius
                 color: Util.mix(Commons.Color.popups.background, prayerPanel.foreground, fillAlpha)
                 border.width: isNext || picked ? 1 : 0
@@ -650,94 +651,68 @@ Panel {
                   anchors.left: parent.left
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
-                  anchors.leftMargin: prayerCard.pad
-                  anchors.rightMargin: prayerCard.pad
-                  spacing: Style.space(8)
+                  anchors.leftMargin: prayerCard.padX
+                  anchors.rightMargin: prayerCard.padX
+                  spacing: Style.space(3)
 
-                  // Top row: Name + Bell + Large Time
-                  Column {
+                  // Compact single header row: Name + Delta + Bell + Time
+                  RowLayout {
                     width: parent.width
-                    spacing: Style.space(2)
+                    spacing: Style.space(6)
 
-                    RowLayout {
-                      width: parent.width
-                      spacing: Style.space(8)
+                    Text {
+                      textFormat: Text.PlainText
+                      text: strings.t("prayer." + prayerCard.modelData)
+                      color: prayerPanel.foreground
+                      font.family: prayerPanel.fontFamily
+                      font.pixelSize: Style.font.body
+                      font.bold: true
+                    }
 
-                      Text {
-                        Layout.fillWidth: true
-                        textFormat: Text.PlainText
-                        text: strings.t("prayer." + prayerCard.modelData)
-                        color: prayerPanel.foreground
-                        font.family: prayerPanel.fontFamily
-                        font.pixelSize: Style.font.subtitle
-                        font.bold: true
-                        elide: Text.ElideRight
-                      }
+                    Text {
+                      Layout.fillWidth: true
+                      textFormat: Text.PlainText
+                      text: prayerPanel.formatDelta(prayerCard.deltaMin)
+                      color: prayerCard.isNext ? prayerPanel.accent : prayerPanel.dim
+                      font.family: prayerPanel.fontFamily
+                      font.pixelSize: Style.font.caption
+                      font.bold: prayerCard.isNext
+                      elide: Text.ElideRight
+                    }
 
-                      Item {
-                        visible: prayerCard.isNotifiable
-                        Layout.preferredWidth: Style.space(20)
-                        Layout.preferredHeight: Style.space(20)
-                        Layout.alignment: Qt.AlignVCenter
-
-                        Text {
-                          anchors.centerIn: parent
-                          textFormat: Text.PlainText
-                          text: prayerCard.notifyOn ? "\u{F009A}" : "\u{F009B}"
-                          color: prayerCard.notifyOn ? prayerPanel.foreground : prayerPanel.dim
-                          opacity: prayerCard.notifyOn ? 0.85 : 0.4
-                          font.family: prayerPanel.fontFamily
-                          font.pixelSize: Style.font.body
-                        }
-
-                        HoverHandler { id: cardBellHover }
-
-                        PanelToolTip {
-                          visible: prayerCard.isNotifiable && cardBellHover.hovered
-                          text: prayerCard.notifyOn ? strings.t("notify.on") : strings.t("notify.off")
-                          fontFamily: prayerPanel.fontFamily
-                        }
-                      }
+                    Item {
+                      visible: prayerCard.isNotifiable
+                      Layout.preferredWidth: Style.space(18)
+                      Layout.preferredHeight: Style.space(18)
+                      Layout.alignment: Qt.AlignVCenter
 
                       Text {
+                        anchors.centerIn: parent
                         textFormat: Text.PlainText
-                        text: prayerPanel.h ? prayerPanel.h.formatClockString(prayerCard.rawTime) : ""
-                        color: prayerCard.isNext ? prayerPanel.accent : prayerPanel.foreground
+                        text: prayerCard.notifyOn ? "\u{F009A}" : "\u{F009B}"
+                        color: prayerCard.notifyOn ? prayerPanel.foreground : prayerPanel.dim
+                        opacity: prayerCard.notifyOn ? 0.85 : 0.4
                         font.family: prayerPanel.fontFamily
-                        font.pixelSize: Style.font.title
-                        font.bold: true
-                        Layout.alignment: Qt.AlignVCenter
+                        font.pixelSize: Style.font.bodySmall
+                      }
+
+                      HoverHandler { id: cardBellHover }
+
+                      PanelToolTip {
+                        visible: prayerCard.isNotifiable && cardBellHover.hovered
+                        text: prayerCard.notifyOn ? strings.t("notify.on") : strings.t("notify.off")
+                        fontFamily: prayerPanel.fontFamily
                       }
                     }
 
-                    // Second row: Status subtitle + Relative delta
-                    RowLayout {
-                      width: parent.width
-                      spacing: Style.space(8)
-
-                      Text {
-                        Layout.fillWidth: true
-                        textFormat: Text.PlainText
-                        text: {
-                          if (prayerPanel.viewingTomorrow) return strings.t("status.tomorrow")
-                          if (prayerCard.isNext) return strings.t("status.next")
-                          if (!prayerCard.isNotifiable) return strings.t("status.sunrise")
-                          return prayerCard.deltaMin > 0 ? strings.t("status.upcoming") : strings.t("status.passed")
-                        }
-                        color: prayerCard.isNext ? prayerPanel.accent : prayerPanel.dim
-                        font.family: prayerPanel.fontFamily
-                        font.pixelSize: Style.font.caption
-                        elide: Text.ElideRight
-                      }
-
-                      Text {
-                        textFormat: Text.PlainText
-                        text: prayerPanel.formatDelta(prayerCard.deltaMin)
-                        color: prayerCard.isNext ? prayerPanel.foreground : prayerPanel.dim
-                        font.family: prayerPanel.fontFamily
-                        font.pixelSize: Style.font.caption
-                        font.bold: prayerCard.isNext
-                      }
+                    Text {
+                      textFormat: Text.PlainText
+                      text: prayerPanel.h ? prayerPanel.h.formatClockString(prayerCard.rawTime) : ""
+                      color: prayerCard.isNext ? prayerPanel.accent : prayerPanel.foreground
+                      font.family: prayerPanel.fontFamily
+                      font.pixelSize: Style.font.subtitle
+                      font.bold: true
+                      Layout.alignment: Qt.AlignVCenter
                     }
                   }
 
@@ -745,10 +720,10 @@ Panel {
                   Item {
                     id: stripItem
                     width: parent.width
-                    height: Style.space(14)
+                    height: Style.space(10)
 
-                    readonly property real trackH: Math.max(2, Style.space(3))
-                    readonly property real dotSize: Style.space(9)
+                    readonly property real trackH: Math.max(2, Style.space(2))
+                    readonly property real dotSize: Style.space(7)
                     readonly property real usableW: Math.max(1, width - dotSize)
                     function xForFrac(f) {
                       var frac = LayoutMirroring.enabled ? (1 - f) : f
@@ -832,7 +807,7 @@ Panel {
           BorderSurface {
             visible: !prayerPanel.showingOptions && !prayerPanel.editingLocation && prayerPanel.h !== null
             width: parent.width
-            implicitHeight: addCityRow.implicitHeight + Style.space(16)
+            implicitHeight: addCityRow.implicitHeight + Style.space(10)
             radius: Style.cornerRadius
             color: addCityMouse.containsMouse
               ? Style.hoverFillFor(prayerPanel.foreground, prayerPanel.accent)
