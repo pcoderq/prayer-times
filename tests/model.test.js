@@ -10,7 +10,7 @@ function loadModel() {
   const source = raw.replace(/^\s*\.pragma\s+library\s*\n/, "")
   const fn = new Function(
     source +
-      "\nreturn { NOTIFY_KEYS, parseGeo, parseTimings, parseTime, parseUtcOffset, zoneParts, buildResolveInput, parseResolvedSchedule, parseGeocodingResults, geocodeUrl, dateKey, toDate, nextPrayer, previousPrayer, previousPrayerAt, previousPrayerKey, progressFraction, countdownParts, notifyEnabled, resolveLocation, timingsUrl, neutralizeMarkup, msUntilNextMidnight };"
+      "\nreturn { NOTIFY_KEYS, parseGeo, parseTimings, parseTime, parseUtcOffset, zoneParts, buildResolveInput, parseResolvedSchedule, parseGeocodingResults, geocodeUrl, dateKey, toDate, nextPrayer, previousPrayer, previousPrayerAt, previousPrayerKey, progressFraction, countdownParts, notifyEnabled, resolveLocation, resolveMethodId, resolveAsrSchool, resolveHour24, resolveBarStyle, resolvePreAlertMinutes, resolvePreAlertNotify, parseSavedCities, upsertSavedCity, timingsUrl, neutralizeMarkup, msUntilNextMidnight };"
   )
   return fn()
 }
@@ -376,5 +376,32 @@ assert.strictEqual(dstPrev.toISOString(), "2026-10-31T23:17:00.000Z")
 
 const dstMidMs = Model.msUntilNextMidnight(dstCheckNow, -240, resolvedDst)
 assert.strictEqual(dstMidMs, Date.UTC(2026, 10, 2, 5, 1, 0) - dstCheckNow.getTime())
+
+// 15. Options resolvers & savedCities
+assert.strictEqual(Model.resolveMethodId({}), "auto")
+assert.strictEqual(Model.resolveMethodId({ methodId: "21" }), "21")
+assert.strictEqual(Model.resolveMethodId({ methodId: "999" }), "auto")
+assert.strictEqual(Model.resolveAsrSchool({}), 0)
+assert.strictEqual(Model.resolveAsrSchool({ asrSchool: "1" }), 1)
+assert.strictEqual(Model.resolveHour24({}), true)
+assert.strictEqual(Model.resolveHour24({ hour24: false }), false)
+assert.strictEqual(Model.resolveBarStyle({}), "name-time")
+assert.strictEqual(Model.resolveBarStyle({ barStyle: "name-countdown" }), "name-countdown")
+assert.strictEqual(Model.resolveBarStyle({ barStyle: "invalid" }), "name-time")
+assert.strictEqual(Model.resolvePreAlertMinutes({}), 10)
+assert.strictEqual(Model.resolvePreAlertMinutes({ preAlertMinutes: 5 }), 5)
+assert.strictEqual(Model.resolvePreAlertMinutes({ preAlertMinutes: 42 }), 10)
+assert.strictEqual(Model.resolvePreAlertNotify({ preAlertNotify: true }), true)
+
+assert.strictEqual(
+  Model.timingsUrl("27-12-2026", 31.6295, -7.9811, "Africa/Casablanca", "4", 1),
+  "https://api.aladhan.com/v1/timings/27-12-2026?latitude=31.6295&longitude=-7.9811&method=4&school=1&timezonestring=Africa%2FCasablanca"
+)
+
+let cities = Model.upsertSavedCity([], { name: "Marrakech", country: "Morocco", latitude: 31.6295, longitude: -7.9811, timezone: "Africa/Casablanca" })
+cities = Model.upsertSavedCity(cities, { name: "Paris", country: "France", latitude: 48.8566, longitude: 2.3522, timezone: "Europe/Paris" })
+assert.strictEqual(cities.length, 2)
+assert.strictEqual(cities[0].name, "Paris")
+assert.strictEqual(Model.parseSavedCities({ savedCities: cities }).length, 2)
 
 console.log("All Model.js tests passed.")

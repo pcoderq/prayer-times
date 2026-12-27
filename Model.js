@@ -11,6 +11,19 @@ var DEFAULT_LOCATION = {
 var PRAYER_KEYS = ["Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"]
 var NOTIFY_KEYS = ["Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"]
 var DISPLAY_KEYS = ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha"]
+var BAR_STYLES = ["name-time", "name-countdown", "countdown", "icon"]
+var PRE_ALERT_OPTIONS = [0, 5, 10, 15]
+var VALID_METHODS = [
+  { value: "auto", label: "Auto (by country)" },
+  { value: "21", label: "Morocco (Habous)" },
+  { value: "4", label: "Umm al-Qura (Makkah)" },
+  { value: "3", label: "Muslim World League" },
+  { value: "2", label: "ISNA (North America)" },
+  { value: "5", label: "Egyptian General Authority" },
+  { value: "1", label: "Karachi" },
+  { value: "12", label: "UOIF (France)" },
+  { value: "13", label: "Diyanet (Turkey)" }
+]
 var TIMEZONE_RE = /^[A-Za-z_]+(\/[A-Za-z0-9_+\-]+){0,2}$/
 var TIME_RE = /^\s*(\d{1,2}):(\d{2})(?:\s.*)?$/
 var CONTROL_RE = /[\u0000-\u001F\u007F]/g
@@ -388,12 +401,106 @@ function resolveLocation(settings) {
   return result
 }
 
-function timingsUrl(dayKey, lat, lon, tz, methodId) {
+function resolveMethodId(settings) {
+  if (!settings || typeof settings !== "object") return "auto"
+  var raw = settings.methodId !== undefined && settings.methodId !== null ? String(settings.methodId).trim() : "auto"
+  if (raw === "" || raw === "auto") return "auto"
+  var n = parseInt(raw, 10)
+  if (!isFinite(n) || n < 0 || n > 99) return "auto"
+  return String(n)
+}
+
+function resolveAsrSchool(settings) {
+  if (!settings || typeof settings !== "object") return 0
+  return String(settings.asrSchool) === "1" || settings.asrSchool === 1 ? 1 : 0
+}
+
+function resolveHour24(settings) {
+  if (!settings || typeof settings !== "object") return true
+  if (settings.hour24 === false || settings.hour24 === "false") return false
+  return true
+}
+
+function resolveBarStyle(settings) {
+  if (!settings || typeof settings !== "object") return "name-time"
+  var s = String(settings.barStyle || "name-time")
+  return BAR_STYLES.indexOf(s) >= 0 ? s : "name-time"
+}
+
+function resolvePreAlertMinutes(settings) {
+  if (!settings || typeof settings !== "object") return 10
+  var n = parseInt(String(settings.preAlertMinutes), 10)
+  if (PRE_ALERT_OPTIONS.indexOf(n) >= 0) return n
+  return 10
+}
+
+function resolvePreAlertNotify(settings) {
+  if (!settings || typeof settings !== "object") return false
+  return settings.preAlertNotify === true || settings.preAlertNotify === "true"
+}
+
+function parseSavedCities(settings) {
+  var list = []
+  if (settings && Array.isArray(settings.savedCities)) {
+    for (var i = 0; i < settings.savedCities.length && list.length < 5; i++) {
+      var item = settings.savedCities[i]
+      if (!item || typeof item !== "object") continue
+      var name = capString(typeof item.name === "string" ? item.name : "", 64)
+      var lat = Number(item.latitude)
+      var lon = Number(item.longitude)
+      if (!name || !isFinite(lat) || !isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) continue
+      var tzRaw = typeof item.timezone === "string" ? item.timezone.trim() : ""
+      list.push({
+        name: name,
+        country: capString(typeof item.country === "string" ? item.country : "", 64),
+        latitude: lat,
+        longitude: lon,
+        timezone: TIMEZONE_RE.test(tzRaw) ? tzRaw : ""
+      })
+    }
+  }
+  return list
+}
+
+function upsertSavedCity(list, loc) {
+  if (!loc || typeof loc !== "object" || !loc.name) return Array.isArray(list) ? list : []
+  var name = capString(String(loc.name), 64)
+  var lat = Number(loc.latitude)
+  var lon = Number(loc.longitude)
+  if (!name || !isFinite(lat) || !isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+    return Array.isArray(list) ? list : []
+  }
+  var tzRaw = typeof loc.timezone === "string" ? loc.timezone.trim() : ""
+  var entry = {
+    name: name,
+    country: capString(typeof loc.country === "string" ? loc.country : "", 64),
+    latitude: lat,
+    longitude: lon,
+    timezone: TIMEZONE_RE.test(tzRaw) ? tzRaw : ""
+  }
+  var out = [entry]
+  var existing = Array.isArray(list) ? list : []
+  for (var i = 0; i < existing.length && out.length < 5; i++) {
+    var c = existing[i]
+    if (!c || typeof c !== "object") continue
+    if (String(c.name).toLowerCase() === name.toLowerCase() && Math.abs(Number(c.latitude) - lat) < 0.05) continue
+    out.push(c)
+  }
+  return out
+}
+
+function timingsUrl(dayKey, lat, lon, tz, methodId, school) {
   var url = "https://api.aladhan.com/v1/timings/" + encodeURIComponent(String(dayKey))
     + "?latitude=" + encodeURIComponent(String(lat))
     + "&longitude=" + encodeURIComponent(String(lon))
-  if (typeof methodId === "number" && isFinite(methodId) && methodId >= 0) {
-    url += "&method=" + String(Math.floor(methodId))
+  if (methodId !== undefined && methodId !== null && String(methodId) !== "" && String(methodId) !== "auto") {
+    var mNum = parseInt(String(methodId), 10)
+    if (isFinite(mNum) && mNum >= 0) {
+      url += "&method=" + String(mNum)
+    }
+  }
+  if (school === 1 || String(school) === "1") {
+    url += "&school=1"
   }
   if (tz && typeof tz === "string" && TIMEZONE_RE.test(tz)) {
     url += "&timezonestring=" + encodeURIComponent(tz)

@@ -36,13 +36,23 @@ BarWidget {
   property string errorText: ""
   property int retryCount: 0
   property string lastNotifiedKey: ""
+  property string lastPreNotifiedKey: ""
   property bool initialized: false
+
+  readonly property string methodId: Model.resolveMethodId(root.settings)
+  readonly property int asrSchool: Model.resolveAsrSchool(root.settings)
+  readonly property bool hour24: Model.resolveHour24(root.settings)
+  readonly property string barStyle: Model.resolveBarStyle(root.settings)
+  readonly property int preAlertMinutes: Model.resolvePreAlertMinutes(root.settings)
+  readonly property bool preAlertNotify: Model.resolvePreAlertNotify(root.settings)
+  readonly property var savedCities: Model.parseSavedCities(root.settings)
+  readonly property string effectiveMethodName: (root.today && root.today.methodName) ? root.today.methodName : strings.t("method")
 
   readonly property string effectiveErrorText: root.errorText !== "" ? root.errorText : (root.fetchFailed ? strings.t("error") : "")
   readonly property var displayKeys: Model.DISPLAY_KEYS
   readonly property var notifyKeys: Model.NOTIFY_KEYS
   readonly property var retryDelaysMs: [5 * 60 * 1000, 15 * 60 * 1000, 60 * 60 * 1000]
-  property int soonWindowMs: 10 * 60 * 1000
+  property int soonWindowMs: root.preAlertMinutes * 60 * 1000
 
   Commons.Translations {
     id: strings
@@ -53,7 +63,7 @@ BarWidget {
     if (!dateObj) return ""
     var p = Model.zoneParts(dateObj.getTime(), root.nextOffsetMinutes)
     var wall = new Date(p.year, p.month, p.day, p.hours, p.minutes, 0, 0)
-    return wall.toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), "HH:mm")
+    return wall.toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), root.hour24 ? "HH:mm" : "h:mm AP")
   }
 
   function formatClockString(hhmm) {
@@ -62,7 +72,7 @@ BarWidget {
     if (!parsed) return ""
     var parts = parsed.split(":")
     var wall = new Date(2000, 0, 1, parseInt(parts[0], 10), parseInt(parts[1], 10), 0, 0)
-    return wall.toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), "HH:mm")
+    return wall.toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), root.hour24 ? "HH:mm" : "h:mm AP")
   }
 
   function isNotifyEnabled(key) {
@@ -86,12 +96,23 @@ BarWidget {
     entry.latitude = String(loc.latitude)
     entry.longitude = String(loc.longitude)
     entry.timezone = String(loc.timezone || "")
+    var currentList = Model.parseSavedCities(root.settings)
+    if (root.location && root.location.name) {
+      currentList = Model.upsertSavedCity(currentList, root.location)
+    }
+    entry.savedCities = Model.upsertSavedCity(currentList, loc)
     root.settings = entry
     if (root.bar && root.bar.shell && typeof root.bar.shell.updateEntryInline === "function") {
       root.bar.shell.updateEntryInline(root.moduleName, entry)
     }
     root.tomorrow = null
     root.refresh()
+  }
+
+  function removeSavedCity(name) {
+    var currentList = Model.parseSavedCities(root.settings)
+    var filtered = currentList.filter(function(c) { return c.name !== name })
+    root.save("savedCities", filtered)
   }
 
   function toggleNotify(key) {
@@ -128,8 +149,14 @@ BarWidget {
 
   readonly property string barLabel: {
     var glyph = "\u{F1827}"
-    if (root.vertical || root.nextKey === "") return glyph
+    if (root.vertical || root.nextKey === "" || root.barStyle === "icon") return glyph
     var prayerName = strings.t("prayer." + root.nextKey)
+    if (root.barStyle === "countdown") {
+      return root.countdownText !== "" ? glyph + "  " + root.countdownText : glyph
+    }
+    if (root.barStyle === "name-countdown") {
+      return root.countdownText !== "" ? glyph + "  " + prayerName + " · " + root.countdownText : glyph + "  " + prayerName
+    }
     if (root.barTimeText !== "") return glyph + "  " + prayerName + " " + root.barTimeText
     return glyph + "  " + prayerName
   }
@@ -233,8 +260,9 @@ BarWidget {
     }
     var nowDate = new Date()
     var key = Model.dateKey(nowDate, root.tzOffsetMinutes)
-    var url = Model.timingsUrl(key, root.location.latitude, root.location.longitude, root.location.timezone)
+    var url = Model.timingsUrl(key, root.location.latitude, root.location.longitude, root.location.timezone, root.methodId, root.asrSchool)
     todayProc.pendingDayKey = key
+    todayProc.pendingFetchSignature = root.location.latitude + "," + root.location.longitude + "," + root.location.timezone + "," + root.methodId + "," + root.asrSchool
     todayProc.command = ["curl", "-fsS", "--max-time", "8", "--max-filesize", "65536", url]
     todayProc.running = true
   }
@@ -244,7 +272,7 @@ BarWidget {
     var nowDate = new Date()
     var nextDay = new Date(nowDate.getTime() + 86400000)
     var key = Model.dateKey(nextDay, root.tzOffsetMinutes)
-    var url = Model.timingsUrl(key, root.location.latitude, root.location.longitude, root.location.timezone)
+    var url = Model.timingsUrl(key, root.location.latitude, root.location.longitude, root.location.timezone, root.methodId, root.asrSchool)
     tomorrowProc.command = ["curl", "-fsS", "--max-time", "8", "--max-filesize", "65536", url]
     tomorrowProc.running = true
   }
@@ -261,7 +289,7 @@ BarWidget {
 
   function armSoonTimer(nowDate) {
     soonTimer.stop()
-    if (!root.nextAt) {
+    if (!root.nextAt || root.soonWindowMs <= 0) {
       root.soon = false
       return
     }
@@ -324,16 +352,28 @@ BarWidget {
     notifyProc.running = true
   }
 
+  function sendPreNotification(prayerKey, mins) {
+    if (!prayerKey || mins <= 0) return
+    var title = Model.neutralizeMarkup(strings.t("notify.pre.title"))
+    var prayerLabel = Model.neutralizeMarkup(strings.t("prayer." + prayerKey))
+    var body = Model.neutralizeMarkup(strings.t("notify.pre.body").arg(prayerLabel).arg(Commons.I18n.formatNumber(mins)))
+    notifyProc.running = false
+    notifyProc.command = ["omarchy-notification-send", title, body]
+    notifyProc.running = true
+  }
+
   onSettingsChanged: {
     if (!root.initialized) return
     var resolved = Model.resolveLocation(root.settings || {})
-    if (!root.location
-      || resolved.latitude !== root.location.latitude
-      || resolved.longitude !== root.location.longitude
-      || resolved.timezone !== root.location.timezone) {
+    var newSig = resolved.latitude + "," + resolved.longitude + "," + resolved.timezone + "," + root.methodId + "," + root.asrSchool
+    if (!root.location || (todayProc.pendingFetchSignature !== "" && newSig !== todayProc.pendingFetchSignature)) {
+      root.tomorrow = null
       root.refresh()
-    } else if (resolved.name !== root.location.name) {
-      root.location = resolved
+    } else {
+      if (resolved.name !== root.location.name || resolved.country !== root.location.country) {
+        root.location = resolved
+      }
+      root.recompute()
     }
   }
 
@@ -359,6 +399,7 @@ BarWidget {
   Process {
     id: todayProc
     property string pendingDayKey: ""
+    property string pendingFetchSignature: ""
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
@@ -427,7 +468,7 @@ BarWidget {
     interval: 15000
     repeat: true
     triggeredOnStart: true
-    running: root.opened || button.tooltipHovered
+    running: root.opened || button.tooltipHovered || root.barStyle === "countdown" || root.barStyle === "name-countdown"
     onTriggered: root.now = new Date()
   }
 
@@ -437,8 +478,15 @@ BarWidget {
     onTriggered: {
       var nowDate = new Date()
       root.now = nowDate
-      if (root.nextAt && (root.nextAt.getTime() - nowDate.getTime()) <= root.soonWindowMs) {
+      if (root.nextAt && root.soonWindowMs > 0 && (root.nextAt.getTime() - nowDate.getTime()) <= root.soonWindowMs) {
         root.soon = true
+        if (root.preAlertNotify && root.nextKey !== "" && Model.notifyEnabled(root.settings, root.nextKey)) {
+          var preId = Model.dateKey(root.nextAt, root.tzOffsetMinutes) + ":" + root.nextKey + ":pre"
+          if (root.lastPreNotifiedKey !== preId) {
+            root.lastPreNotifiedKey = preId
+            root.sendPreNotification(root.nextKey, root.preAlertMinutes)
+          }
+        }
       } else {
         root.armSoonTimer(nowDate)
       }

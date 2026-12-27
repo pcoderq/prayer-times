@@ -8,13 +8,14 @@ An Omarchy shell bar widget & interactive panel displaying the next Islamic pray
 
 - **Bar indicator**: Shows the mosque icon, next prayer name, and time (e.g. `󱠧  Asr 15:18`), highlighting in your theme's accent color 10 minutes before prayer time.
 - **Live tooltip**: Displays the next prayer, time, countdown, and active city.
-- **Native Omarchy panel**:
-  - Hero header with next prayer, countdown, and clickable city/country selector.
+- **Native Omarchy panel** (inspired by World Clock):
+  - Hero header with next prayer, tabular time pill, live countdown, and clickable city/method banner.
   - Progress bar between the previous and next prayer.
-  - Full daily schedule (`Fajr`, `Sunrise`, `Dhuhr`, `Asr`, `Maghrib`, `Isha`) with Hijri date.
+  - **Today / Tomorrow** schedule switcher (`T`) with Hijri date.
   - **Per-prayer notification toggles**: Click any prayer row (or press `Enter`) to toggle its desktop notification (`omarchy-notification-send`). Choices persist in `shell.json`.
-  - **City & country search**: Click the city chip or press `C` to search any city/country via Open-Meteo geocoding. Aladhan automatically selects the regional calculation method (e.g. Morocco / Habous for Marrakech, ISNA for US, MWL for UK, etc.).
-  - **Keyboard navigation**: `↑`/`↓` to navigate, `Enter` to toggle reminder, `C` to change city/country, `R` to refresh, `Tab` to switch panels, `Esc` to close.
+  - **City & country search + saved cities**: Click the location banner or press `C` to search any city/country via Open-Meteo geocoding, or one-click switch between recently visited cities.
+  - **Options (`O`)**: Calculation method (`Auto`, `Morocco / Habous`, `Umm al-Qura`, `MWL`, `ISNA`, `Egypt`, `Karachi`, `UOIF France`, `Diyanet`), Asr juristic school (`Standard` / `Hanafi`), `24h` / `12h` time format, bar display style (`Time`, `Name + ETA`, `ETA`, `Icon`), and pre-prayer alert window (`Off`, `5m`, `10m`, `15m`) with optional early notification.
+  - **Keyboard navigation**: `↑`/`↓` to navigate, `Enter` to toggle reminder, `C` to change city/country, `T` for tomorrow's schedule, `O` for options, `R` to refresh, `Tab` to switch panels, `Esc` to close.
 - **Translations**: English (`en`), Arabic (`ar`, with RTL support), and French (`fr`).
 
 ## Install
