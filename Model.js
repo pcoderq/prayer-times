@@ -591,6 +591,13 @@ function dayFraction(hhmm) {
   return Math.max(0, Math.min(1, m / 1440))
 }
 
+function prayerGlyph(key) {
+  if (key === "Fajr" || key === "Sunrise") return "\u{F059C}"
+  if (key === "Dhuhr" || key === "Asr") return "\u{F0599}"
+  if (key === "Maghrib" || key === "Isha") return "\u{F0594}"
+  return "\u{F0599}"
+}
+
 function isDaytime(today, now, offsetMinutes) {
   if (!today || typeof today !== "object") return true
   var rise = minutesOfDay(today.Sunrise)

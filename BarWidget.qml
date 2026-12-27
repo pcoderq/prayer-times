@@ -169,7 +169,8 @@ BarWidget {
   }
 
   readonly property string barLabel: {
-    var glyph = root.isDayNow ? "\u{F0599}" : "\u{F0594}"
+    var activeKey = (root.peekIndex >= 0 && root.today) ? Model.DISPLAY_KEYS[root.peekIndex] : root.nextKey
+    var glyph = activeKey !== "" ? Model.prayerGlyph(activeKey) : (root.isDayNow ? "\u{F0599}" : "\u{F0594}")
     if (root.peekIndex >= 0 && root.today) {
       var pk = Model.DISPLAY_KEYS[root.peekIndex]
       var pt = root.formatClockString(root.today[pk] || "")

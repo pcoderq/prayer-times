@@ -10,7 +10,7 @@ function loadModel() {
   const source = raw.replace(/^\s*\.pragma\s+library\s*\n/, "")
   const fn = new Function(
     source +
-      "\nreturn { NOTIFY_KEYS, parseGeo, parseTimings, parseTime, parseUtcOffset, zoneParts, buildResolveInput, parseResolvedSchedule, parseGeocodingResults, geocodeUrl, dateKey, toDate, nextPrayer, previousPrayer, previousPrayerAt, previousPrayerKey, progressFraction, countdownParts, notifyEnabled, resolveLocation, resolveMethodId, resolveAsrSchool, resolveHour24, resolveBarStyle, resolvePreAlertMinutes, resolvePreAlertNotify, parseSavedCities, upsertSavedCity, minutesOfDay, dayFraction, isDaytime, relativeDeltaMinutes, timingsUrl, neutralizeMarkup, msUntilNextMidnight };"
+      "\nreturn { NOTIFY_KEYS, parseGeo, parseTimings, parseTime, parseUtcOffset, zoneParts, buildResolveInput, parseResolvedSchedule, parseGeocodingResults, geocodeUrl, dateKey, toDate, nextPrayer, previousPrayer, previousPrayerAt, previousPrayerKey, progressFraction, countdownParts, notifyEnabled, resolveLocation, resolveMethodId, resolveAsrSchool, resolveHour24, resolveBarStyle, resolvePreAlertMinutes, resolvePreAlertNotify, parseSavedCities, upsertSavedCity, minutesOfDay, dayFraction, prayerGlyph, isDaytime, relativeDeltaMinutes, timingsUrl, neutralizeMarkup, msUntilNextMidnight };"
   )
   return fn()
 }
@@ -411,5 +411,11 @@ assert.strictEqual(Model.isDaytime(parsedToday, new Date(Date.UTC(2026, 11, 27, 
 assert.strictEqual(Model.isDaytime(parsedToday, new Date(Date.UTC(2026, 11, 27, 20, 0, 0)), 0), false)
 assert.strictEqual(Model.relativeDeltaMinutes("15:26", 13 * 60 + 26, false), 120)
 assert.strictEqual(Model.relativeDeltaMinutes("05:35", 20 * 60 + 35, true), 540)
+assert.strictEqual(Model.prayerGlyph("Fajr"), "\u{F059C}")
+assert.strictEqual(Model.prayerGlyph("Sunrise"), "\u{F059C}")
+assert.strictEqual(Model.prayerGlyph("Dhuhr"), "\u{F0599}")
+assert.strictEqual(Model.prayerGlyph("Asr"), "\u{F0599}")
+assert.strictEqual(Model.prayerGlyph("Maghrib"), "\u{F0594}")
+assert.strictEqual(Model.prayerGlyph("Isha"), "\u{F0594}")
 
 console.log("All Model.js tests passed.")

@@ -331,27 +331,31 @@ Panel {
                   font.bold: true
                 }
 
-                // Dynamic Sun (daytime) or Crescent Moon (nighttime)
+                // Dynamic icon for next prayer: Sunrise (Fajr/Sunrise), Sun (Dhuhr/Asr), Moon (Maghrib/Isha)
                 Item {
                   anchors.verticalCenter: parent.verticalCenter
                   implicitWidth: Math.round(Style.font.title * 1.2)
                   implicitHeight: Math.round(Style.font.title * 1.2)
+                  readonly property string heroKey: prayerPanel.h ? prayerPanel.h.nextKey : ""
+                  readonly property bool isNightPrayer: heroKey === "Maghrib" || heroKey === "Isha"
 
                   Rectangle {
                     anchors.centerIn: parent
                     width: parent.width
                     height: parent.height
                     radius: width / 2
-                    color: prayerPanel.isDayNow
-                      ? Qt.alpha(prayerPanel.daylightDot, 0.16)
-                      : Qt.alpha(prayerPanel.foreground, 0.10)
+                    color: parent.isNightPrayer
+                      ? Qt.alpha(prayerPanel.foreground, 0.10)
+                      : Qt.alpha(prayerPanel.daylightDot, 0.16)
                   }
 
                   Text {
                     anchors.centerIn: parent
                     textFormat: Text.PlainText
-                    text: prayerPanel.isDayNow ? "\u{F0599}" : "\u{F0594}"
-                    color: prayerPanel.isDayNow ? prayerPanel.daylightDot : prayerPanel.foreground
+                    text: parent.heroKey !== ""
+                      ? Model.prayerGlyph(parent.heroKey)
+                      : (prayerPanel.isDayNow ? "\u{F0599}" : "\u{F0594}")
+                    color: parent.isNightPrayer ? prayerPanel.foreground : prayerPanel.daylightDot
                     font.family: prayerPanel.fontFamily
                     font.pixelSize: Style.font.title
                   }
@@ -655,10 +659,20 @@ Panel {
                   anchors.rightMargin: prayerCard.padX
                   spacing: Style.space(3)
 
-                  // Compact single header row: Name + Delta + Bell + Time
+                  // Compact single header row: Glyph + Name + Delta + Bell + Time
                   RowLayout {
                     width: parent.width
                     spacing: Style.space(6)
+
+                    Text {
+                      textFormat: Text.PlainText
+                      text: Model.prayerGlyph(prayerCard.modelData)
+                      color: (prayerCard.modelData === "Maghrib" || prayerCard.modelData === "Isha")
+                        ? prayerPanel.foreground
+                        : prayerPanel.daylightDot
+                      font.family: prayerPanel.fontFamily
+                      font.pixelSize: Style.font.body
+                    }
 
                     Text {
                       textFormat: Text.PlainText
