@@ -183,7 +183,7 @@ Panel {
       onTextKey: function(t) {
         if ((t === "r" || t === "R") && prayerPanel.h) {
           prayerPanel.h.refresh()
-        } else if (t === "l" || t === "L") {
+        } else if (t === "c" || t === "C") {
           prayerPanel.startEditingLocation()
         }
       }

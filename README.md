@@ -11,8 +11,8 @@ An Omarchy shell bar widget & interactive panel displaying the next Islamic pray
   - Progress bar between the previous and next prayer.
   - Full daily schedule (`Fajr`, `Sunrise`, `Dhuhr`, `Asr`, `Maghrib`, `Isha`) with Hijri date.
   - **Per-prayer notification toggles**: Click any prayer row (or press `Enter`) to toggle its desktop notification (`omarchy-notification-send`). Choices persist in `shell.json`.
-  - **City & country search**: Click the city chip or press `L` to search any city/country via Open-Meteo geocoding. Aladhan automatically selects the regional calculation method (e.g. Morocco / Habous for Marrakech, ISNA for US, MWL for UK, etc.).
-  - **Keyboard navigation**: `↑`/`↓` to navigate, `Enter` to toggle reminder, `L` to change city/country, `R` to refresh, `Tab` to switch panels, `Esc` to close.
+  - **City & country search**: Click the city chip or press `C` to search any city/country via Open-Meteo geocoding. Aladhan automatically selects the regional calculation method (e.g. Morocco / Habous for Marrakech, ISNA for US, MWL for UK, etc.).
+  - **Keyboard navigation**: `↑`/`↓` to navigate, `Enter` to toggle reminder, `C` to change city/country, `R` to refresh, `Tab` to switch panels, `Esc` to close.
 - **Translations**: English (`en`), Arabic (`ar`, with RTL support), and French (`fr`).
 
 ## Install
