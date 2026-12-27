@@ -10,7 +10,7 @@ function loadModel() {
   const source = raw.replace(/^\s*\.pragma\s+library\s*\n/, "")
   const fn = new Function(
     source +
-      "\nreturn { NOTIFY_KEYS, parseGeo, parseTimings, parseTime, parseUtcOffset, zoneParts, buildResolveInput, parseResolvedSchedule, parseGeocodingResults, geocodeUrl, dateKey, toDate, nextPrayer, previousPrayer, previousPrayerAt, previousPrayerKey, progressFraction, countdownParts, notifyEnabled, resolveLocation, resolveMethodId, resolveAsrSchool, resolveHour24, resolveBarStyle, resolvePreAlertMinutes, resolvePreAlertNotify, parseSavedCities, upsertSavedCity, timingsUrl, neutralizeMarkup, msUntilNextMidnight };"
+      "\nreturn { NOTIFY_KEYS, parseGeo, parseTimings, parseTime, parseUtcOffset, zoneParts, buildResolveInput, parseResolvedSchedule, parseGeocodingResults, geocodeUrl, dateKey, toDate, nextPrayer, previousPrayer, previousPrayerAt, previousPrayerKey, progressFraction, countdownParts, notifyEnabled, resolveLocation, resolveMethodId, resolveAsrSchool, resolveHour24, resolveBarStyle, resolvePreAlertMinutes, resolvePreAlertNotify, parseSavedCities, upsertSavedCity, minutesOfDay, dayFraction, isDaytime, relativeDeltaMinutes, timingsUrl, neutralizeMarkup, msUntilNextMidnight };"
   )
   return fn()
 }
@@ -403,5 +403,13 @@ cities = Model.upsertSavedCity(cities, { name: "Paris", country: "France", latit
 assert.strictEqual(cities.length, 2)
 assert.strictEqual(cities[0].name, "Paris")
 assert.strictEqual(Model.parseSavedCities({ savedCities: cities }).length, 2)
+
+// 16. Timeline & daytime helpers
+assert.strictEqual(Model.minutesOfDay("12:30"), 750)
+assert.strictEqual(Model.dayFraction("12:00"), 0.5)
+assert.strictEqual(Model.isDaytime(parsedToday, new Date(Date.UTC(2026, 11, 27, 13, 0, 0)), 0), true)
+assert.strictEqual(Model.isDaytime(parsedToday, new Date(Date.UTC(2026, 11, 27, 20, 0, 0)), 0), false)
+assert.strictEqual(Model.relativeDeltaMinutes("15:26", 13 * 60 + 26, false), 120)
+assert.strictEqual(Model.relativeDeltaMinutes("05:35", 20 * 60 + 35, true), 540)
 
 console.log("All Model.js tests passed.")

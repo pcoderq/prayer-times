@@ -25,13 +25,29 @@ Panel {
   property int suggestionIndex: 0
   property string geocodePendingQuery: ""
   property string geocodeActiveQuery: ""
+  // Interactive timeline scrub (-1 = live now, 0..1439 = scrubbed minute of day)
+  property int scrubMinutes: -1
 
   readonly property string geocoderUserAgent: "omarchy-shell (+https://github.com/omacom/omarchy)"
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color accent: Commons.Color.accent
   readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
   readonly property color dim: Qt.darker(foreground, 1.55)
+  readonly property color fainter: Qt.darker(foreground, 2.1)
+  readonly property color daylightDot: "#E5C736"
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+
+  readonly property int currentMinutesOfDay: {
+    if (!prayerPanel.h) return 0
+    var p = Model.zoneParts(prayerPanel.h.now.getTime(), prayerPanel.h.tzOffsetMinutes)
+    return p.hours * 60 + p.minutes
+  }
+  readonly property int activeRefMinutes: prayerPanel.scrubMinutes >= 0
+    ? prayerPanel.scrubMinutes
+    : prayerPanel.currentMinutesOfDay
+  readonly property bool isDayNow: prayerPanel.h && prayerPanel.h.today
+    ? Model.isDaytime(prayerPanel.h.today, prayerPanel.h.now, prayerPanel.h.tzOffsetMinutes)
+    : true
 
   Commons.Translations {
     id: strings
@@ -43,6 +59,35 @@ Panel {
       return prayerPanel.bar.switchPanelFrom(prayerPanel.hostWidget || prayerPanel, direction)
     }
     return false
+  }
+
+  function formatDelta(deltaMin) {
+    var absMin = Math.abs(Math.round(deltaMin))
+    if (absMin === 0) return strings.t("countdown.now")
+    var h = Math.floor(absMin / 60)
+    var m = absMin % 60
+    if (deltaMin > 0) {
+      if (h > 0) {
+        return strings.t("delta.in.hm")
+          .arg(Commons.I18n.formatNumber(h))
+          .arg(Commons.I18n.formatNumber(m))
+      }
+      return strings.t("delta.in.m").arg(Commons.I18n.formatNumber(m))
+    }
+    if (h > 0) {
+      return strings.t("delta.ago.hm")
+        .arg(Commons.I18n.formatNumber(h))
+        .arg(Commons.I18n.formatNumber(m))
+    }
+    return strings.t("delta.ago.m").arg(Commons.I18n.formatNumber(m))
+  }
+
+  function formatMinutesClock(mins) {
+    var clamped = Math.max(0, Math.min(1439, Math.round(mins)))
+    var h = Math.floor(clamped / 60)
+    var m = clamped % 60
+    var hhmm = (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m
+    return prayerPanel.h ? prayerPanel.h.formatClockString(hhmm) : hhmm
   }
 
   function moveCursor(dy) {
@@ -125,6 +170,7 @@ Panel {
   onOpenedChanged: {
     if (opened) {
       prayerPanel.cursorIndex = -1
+      prayerPanel.scrubMinutes = -1
       prayerPanel.showingOptions = false
       prayerPanel.viewingTomorrow = false
       prayerPanel.editingLocation = false
@@ -135,6 +181,7 @@ Panel {
       })
     } else {
       geocodeDebounce.stop()
+      prayerPanel.scrubMinutes = -1
       prayerPanel.editingLocation = false
       prayerPanel.locationSuggestions = []
     }
@@ -169,7 +216,7 @@ Panel {
     open: prayerPanel.opened
     focusTarget: keyboardPanel.loadedContent
     contentWidth: keyboardPanel.fittedContentWidth(Style.space(360))
-    contentHeight: keyboardPanel.fittedContentHeight(keyboardPanel.loadedContentHeight, Style.space(580))
+    contentHeight: keyboardPanel.fittedContentHeight(keyboardPanel.loadedContentHeight, Style.space(620))
 
     content: PanelKeyCatcher {
       id: keyCatcher
@@ -220,304 +267,153 @@ Panel {
           width: scroller.width
           spacing: Style.spacing.panelGap
 
-          // ---- World-Clock-inspired Hero Header
-          Column {
+          // ---- World Clock-style Centered Hero Header (Sun / Moon)
+          Item {
+            id: heroBlock
             width: parent.width
-            spacing: Style.space(6)
+            implicitHeight: heroCenter.implicitHeight
 
-            PanelHero {
-              id: hero
+            Column {
+              id: heroCenter
               width: parent.width
-              foreground: prayerPanel.foreground
-              fontFamily: prayerPanel.fontFamily
-              title: (prayerPanel.h && prayerPanel.h.nextKey !== "")
-                ? strings.t("prayer." + prayerPanel.h.nextKey)
-                : strings.t("title")
-              detail: (prayerPanel.h && prayerPanel.h.barTimeText !== "")
-                ? prayerPanel.h.barTimeText
-                : ""
-              meta: {
-                if (!prayerPanel.h) return ""
-                if (prayerPanel.h.nextKey !== "" && prayerPanel.h.countdownText !== "") {
-                  return prayerPanel.h.countdownText
-                }
-                if (prayerPanel.h.effectiveErrorText !== "") return prayerPanel.h.effectiveErrorText
-                if (prayerPanel.h.loading) return strings.t("loading")
-                return ""
-              }
-              iconComponent: Component {
-                Text {
-                  textFormat: Text.PlainText
-                  text: "\u{F1827}"
-                  color: (prayerPanel.h && prayerPanel.h.soon) ? prayerPanel.accent : prayerPanel.foreground
-                  font.family: prayerPanel.fontFamily
-                  font.pixelSize: Style.font.display
-                }
-              }
-              trailingControl: Component {
-                Row {
-                  spacing: Style.space(2)
+              spacing: Style.space(4)
 
-                  PanelActionButton {
-                    iconText: "\u{F0493}"
-                    tooltipText: strings.t("options.toggle")
-                    foreground: prayerPanel.showingOptions ? prayerPanel.accent : hero.foreground
-                    fontFamily: hero.fontFamily
-                    onClicked: {
-                      prayerPanel.showingOptions = !prayerPanel.showingOptions
-                      if (prayerPanel.showingOptions) prayerPanel.editingLocation = false
-                    }
+              Text {
+                id: heroCaption
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                textFormat: Text.PlainText
+                text: {
+                  if (!prayerPanel.h) return ""
+                  var city = prayerPanel.h.location ? prayerPanel.h.location.name : ""
+                  var clock = prayerPanel.scrubMinutes >= 0
+                    ? prayerPanel.formatMinutesClock(prayerPanel.scrubMinutes)
+                    : prayerPanel.h.formatTime(prayerPanel.h.now)
+                  if (prayerPanel.scrubMinutes >= 0) {
+                    return strings.t("hero.scrubbing").arg(clock).arg(city)
                   }
+                  if (prayerPanel.h.hijriLine !== "" && city !== "") {
+                    return strings.t("hero.caption.hijri").arg(clock).arg(city).arg(prayerPanel.h.hijriLine)
+                  }
+                  if (city !== "") return strings.t("hero.caption").arg(clock).arg(city)
+                  return strings.t("title")
+                }
+                color: prayerPanel.scrubMinutes >= 0
+                  ? prayerPanel.accent
+                  : (captionHover.hovered ? prayerPanel.foreground : prayerPanel.dim)
+                font.family: prayerPanel.fontFamily
+                font.pixelSize: Style.font.caption
+                elide: Text.ElideRight
 
-                  PanelActionButton {
-                    iconText: "\u{F0450}"
-                    tooltipText: strings.t("refresh.tooltip")
-                    foreground: hero.foreground
-                    fontFamily: hero.fontFamily
-                    onClicked: if (prayerPanel.h) prayerPanel.h.refresh()
+                HoverHandler { id: captionHover }
 
-                    RotationAnimator on rotation {
-                      running: prayerPanel.h !== null && prayerPanel.h.loading && !Style.reduceMotion
-                      from: 0; to: 360
-                      duration: Style.duration(800)
-                      loops: Animation.Infinite
-                    }
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: {
+                    if (prayerPanel.editingLocation) prayerPanel.cancelEditingLocation()
+                    else prayerPanel.startEditingLocation()
                   }
                 }
               }
-            }
 
-            // Clickable location & method caption (World Clock style)
-            BorderSurface {
-              id: locationBanner
-              visible: prayerPanel.h !== null && prayerPanel.h.location !== null
-              width: parent.width
-              implicitHeight: bannerRow.implicitHeight + Style.space(8)
-              radius: Style.cornerRadius
-              color: bannerHover.hovered
-                ? Style.hoverFillFor(prayerPanel.foreground, prayerPanel.accent)
-                : Qt.alpha(prayerPanel.foreground, 0.04)
-              borderSpec: bannerHover.hovered
-                ? Border.controlSpec("hover-cursor", prayerPanel.foreground, prayerPanel.accent)
-                : Border.none()
-
-              RowLayout {
-                id: bannerRow
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: Style.space(8)
-                anchors.rightMargin: Style.space(8)
-                spacing: Style.space(6)
+              Row {
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: Style.space(10)
 
                 Text {
+                  anchors.verticalCenter: parent.verticalCenter
                   textFormat: Text.PlainText
-                  text: "\u{F034E}"
-                  color: prayerPanel.accent
+                  text: strings.t("hero.word1")
+                  color: prayerPanel.foreground
                   font.family: prayerPanel.fontFamily
-                  font.pixelSize: Style.font.caption
-                }
-
-                Text {
-                  Layout.fillWidth: true
-                  textFormat: Text.PlainText
-                  text: {
-                    var loc = prayerPanel.h ? prayerPanel.h.locationLabel : ""
-                    var method = prayerPanel.h ? prayerPanel.h.effectiveMethodName : ""
-                    var label = loc && method ? (loc + " · " + method) : (loc || method)
-                    return label.toUpperCase()
-                  }
-                  color: bannerHover.hovered ? prayerPanel.foreground : prayerPanel.dim
-                  font.family: prayerPanel.fontFamily
-                  font.pixelSize: Style.font.caption
+                  font.pixelSize: Style.font.title
                   font.bold: true
-                  font.letterSpacing: 0.8
-                  elide: Text.ElideRight
+                }
+
+                // Dynamic Sun (daytime) or Crescent Moon (nighttime)
+                Item {
+                  anchors.verticalCenter: parent.verticalCenter
+                  implicitWidth: Math.round(Style.font.display * 1.25)
+                  implicitHeight: Math.round(Style.font.display * 1.25)
+
+                  Rectangle {
+                    anchors.centerIn: parent
+                    width: parent.width
+                    height: parent.height
+                    radius: width / 2
+                    color: prayerPanel.isDayNow
+                      ? Qt.alpha(prayerPanel.daylightDot, 0.14)
+                      : Qt.alpha(prayerPanel.foreground, 0.08)
+                  }
+
+                  Text {
+                    anchors.centerIn: parent
+                    textFormat: Text.PlainText
+                    text: prayerPanel.isDayNow ? "\u{F0599}" : "\u{F0594}"
+                    color: prayerPanel.isDayNow ? prayerPanel.daylightDot : prayerPanel.foreground
+                    font.family: prayerPanel.fontFamily
+                    font.pixelSize: Style.font.display
+                  }
                 }
 
                 Text {
+                  anchors.verticalCenter: parent.verticalCenter
                   textFormat: Text.PlainText
-                  text: prayerPanel.editingLocation ? "\u{F0143}" : "\u{F0140}"
-                  color: prayerPanel.dim
+                  text: strings.t("hero.word2")
+                  color: prayerPanel.foreground
                   font.family: prayerPanel.fontFamily
-                  font.pixelSize: Style.font.caption
+                  font.pixelSize: Style.font.title
+                  font.bold: true
                 }
-              }
-
-              HoverHandler { id: bannerHover }
-
-              MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                  if (prayerPanel.editingLocation) prayerPanel.cancelEditingLocation()
-                  else prayerPanel.startEditingLocation()
-                }
-              }
-
-              PanelToolTip {
-                visible: bannerHover.hovered
-                text: strings.t("location.change")
-                fontFamily: prayerPanel.fontFamily
               }
             }
-          }
 
-          // ---- Inline City & Country Picker + Saved Cities
-          Column {
-            visible: prayerPanel.editingLocation
-            width: parent.width
-            spacing: Style.space(8)
+            // Compact top-right utility actions (Tomorrow, Options, Refresh)
+            Row {
+              anchors.right: parent.right
+              anchors.bottom: parent.bottom
+              spacing: Style.space(1)
+              opacity: utilityHover.hovered || prayerPanel.showingOptions || prayerPanel.viewingTomorrow ? 1.0 : 0.65
 
-            TextField {
-              id: locationField
-              width: parent.width
-              trailingPadding: cancelLocationBtn.width + Style.space(8)
-              placeholderText: strings.t("location.search")
-              foreground: prayerPanel.foreground
-              font.family: prayerPanel.fontFamily
+              Behavior on opacity {
+                NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic }
+              }
 
-              onTextChanged: if (prayerPanel.editingLocation) geocodeDebounce.restart()
+              HoverHandler { id: utilityHover }
 
-              Keys.onPressed: function(event) {
-                if (event.key === Qt.Key_Escape) {
-                  prayerPanel.cancelEditingLocation()
-                  event.accepted = true
-                } else if (event.key === Qt.Key_Down) {
-                  if (prayerPanel.suggestionIndex < prayerPanel.locationSuggestions.length - 1) {
-                    prayerPanel.suggestionIndex++
-                  }
-                  event.accepted = true
-                } else if (event.key === Qt.Key_Up) {
-                  if (prayerPanel.suggestionIndex > 0) {
-                    prayerPanel.suggestionIndex--
-                  }
-                  event.accepted = true
-                } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                  prayerPanel.selectSuggestion(prayerPanel.suggestionIndex)
-                  event.accepted = true
+              PanelActionButton {
+                visible: prayerPanel.h !== null && prayerPanel.h.tomorrow !== null && !prayerPanel.showingOptions
+                iconText: "\u{F00ED}"
+                tooltipText: prayerPanel.viewingTomorrow ? strings.t("day.today") : strings.t("day.tomorrow")
+                foreground: prayerPanel.viewingTomorrow ? prayerPanel.accent : prayerPanel.foreground
+                fontFamily: prayerPanel.fontFamily
+                onClicked: prayerPanel.viewingTomorrow = !prayerPanel.viewingTomorrow
+              }
+
+              PanelActionButton {
+                iconText: "\u{F0493}"
+                tooltipText: strings.t("options.toggle")
+                foreground: prayerPanel.showingOptions ? prayerPanel.accent : prayerPanel.foreground
+                fontFamily: prayerPanel.fontFamily
+                onClicked: {
+                  prayerPanel.showingOptions = !prayerPanel.showingOptions
+                  if (prayerPanel.showingOptions) prayerPanel.editingLocation = false
                 }
               }
 
               PanelActionButton {
-                id: cancelLocationBtn
-                anchors.right: parent.right
-                anchors.rightMargin: Style.space(4)
-                anchors.verticalCenter: parent.verticalCenter
-                iconText: "✕"
-                fontSize: Style.font.bodySmall
-                tooltipText: strings.t("location.cancel")
+                iconText: "\u{F0450}"
+                tooltipText: strings.t("refresh.tooltip")
                 foreground: prayerPanel.foreground
                 fontFamily: prayerPanel.fontFamily
-                onClicked: prayerPanel.cancelEditingLocation()
-              }
-            }
+                onClicked: if (prayerPanel.h) prayerPanel.h.refresh()
 
-            // Saved / recent cities quick-switch chips
-            Flow {
-              visible: prayerPanel.locationSuggestions.length === 0 && prayerPanel.h !== null && prayerPanel.h.savedCities.length > 0
-              width: parent.width
-              spacing: Style.space(6)
-
-              Repeater {
-                model: prayerPanel.h ? prayerPanel.h.savedCities : []
-
-                delegate: BorderSurface {
-                  required property var modelData
-                  readonly property bool isCurrent: prayerPanel.h && prayerPanel.h.location && prayerPanel.h.location.name === modelData.name
-                  implicitWidth: savedRow.implicitWidth + Style.space(12)
-                  implicitHeight: savedRow.implicitHeight + Style.space(6)
-                  radius: Style.cornerRadius
-                  color: chipMouse.containsMouse
-                    ? Style.hoverFillFor(prayerPanel.foreground, prayerPanel.accent)
-                    : (isCurrent ? Style.selectedFillFor(prayerPanel.foreground, prayerPanel.accent) : Qt.alpha(prayerPanel.foreground, 0.06))
-                  borderSpec: isCurrent
-                    ? Border.controlSpec("selected", prayerPanel.foreground, prayerPanel.accent)
-                    : Border.none()
-
-                  Row {
-                    id: savedRow
-                    anchors.centerIn: parent
-                    spacing: Style.space(4)
-
-                    Text {
-                      textFormat: Text.PlainText
-                      text: modelData.name
-                      color: prayerPanel.foreground
-                      font.family: prayerPanel.fontFamily
-                      font.pixelSize: Style.font.caption
-                      font.bold: isCurrent
-                    }
-                  }
-
-                  MouseArea {
-                    id: chipMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                      if (prayerPanel.h) prayerPanel.h.saveLocation(modelData)
-                      prayerPanel.cancelEditingLocation()
-                    }
-                  }
-                }
-              }
-            }
-
-            Column {
-              visible: prayerPanel.locationSuggestions.length > 0
-              width: parent.width
-              spacing: Style.space(2)
-
-              Repeater {
-                model: prayerPanel.locationSuggestions
-
-                delegate: CursorSurface {
-                  required property var modelData
-                  required property int index
-                  width: parent.width
-                  implicitHeight: sugRow.implicitHeight + Style.spacing.rowPaddingX
-                  hasCursor: index === prayerPanel.suggestionIndex
-                  foreground: prayerPanel.foreground
-                  accent: prayerPanel.accent
-
-                  MouseArea {
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onEntered: prayerPanel.suggestionIndex = index
-                    onClicked: prayerPanel.selectSuggestion(index)
-                  }
-
-                  RowLayout {
-                    id: sugRow
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.leftMargin: Style.space(10)
-                    anchors.rightMargin: Style.space(10)
-                    spacing: Style.space(6)
-
-                    Text {
-                      textFormat: Text.PlainText
-                      text: modelData.name
-                      color: prayerPanel.foreground
-                      font.family: prayerPanel.fontFamily
-                      font.pixelSize: Style.font.body
-                      font.bold: true
-                    }
-
-                    Text {
-                      Layout.fillWidth: true
-                      visible: modelData.description !== ""
-                      textFormat: Text.PlainText
-                      text: modelData.description
-                      color: prayerPanel.dim
-                      font.family: prayerPanel.fontFamily
-                      font.pixelSize: Style.font.bodySmall
-                      elide: Text.ElideRight
-                    }
-                  }
+                RotationAnimator on rotation {
+                  running: prayerPanel.h !== null && prayerPanel.h.loading && !Style.reduceMotion
+                  from: 0; to: 360
+                  duration: Style.duration(800)
+                  loops: Animation.Infinite
                 }
               }
             }
@@ -685,251 +581,451 @@ Panel {
             }
           }
 
-          // ---- Progress Bar (Schedule View)
+          // ---- World-Clock-style Prayer Cards (Fajr .. Isha)
           Column {
-            visible: !prayerPanel.showingOptions && prayerPanel.h !== null && prayerPanel.h.today !== null && prayerPanel.h.nextKey !== ""
+            id: cardsColumn
+            visible: !prayerPanel.showingOptions && prayerPanel.h !== null && prayerPanel.h.today !== null
             width: parent.width
-            spacing: Style.space(6)
+            spacing: Style.spacing.md
 
-            Rectangle {
-              width: parent.width
-              height: Math.max(Style.space(4), Math.round(Style.spacing.controlHeight * 0.14))
-              radius: height / 2
-              color: Qt.alpha(prayerPanel.foreground, 0.15)
+            Repeater {
+              model: Model.DISPLAY_KEYS
 
-              Rectangle {
-                width: Math.max(parent.height, parent.width * (prayerPanel.h ? prayerPanel.h.progress : 0))
-                height: parent.height
-                radius: height / 2
-                color: (prayerPanel.h && prayerPanel.h.soon) ? prayerPanel.accent : prayerPanel.foreground
+              delegate: Rectangle {
+                id: prayerCard
+                required property string modelData
+                readonly property int notifyIdx: Model.NOTIFY_KEYS.indexOf(modelData)
+                readonly property bool isNotifiable: notifyIdx >= 0
+                readonly property var activeDayData: prayerPanel.viewingTomorrow
+                  ? (prayerPanel.h ? prayerPanel.h.tomorrow : null)
+                  : (prayerPanel.h ? prayerPanel.h.today : null)
+                readonly property bool isNext: prayerPanel.h !== null
+                  && prayerPanel.h.nextKey === modelData
+                  && (prayerPanel.viewingTomorrow ? prayerPanel.h.nextIsTomorrow : !prayerPanel.h.nextIsTomorrow)
+                readonly property bool notifyOn: isNotifiable && prayerPanel.h !== null && prayerPanel.h.isNotifyEnabled(modelData)
+                readonly property string rawTime: activeDayData ? (activeDayData[modelData] || "") : ""
+                readonly property bool isDaytimePrayer: modelData === "Sunrise" || modelData === "Dhuhr" || modelData === "Asr"
+                readonly property int deltaMin: Model.relativeDeltaMinutes(
+                  rawTime,
+                  prayerPanel.activeRefMinutes,
+                  prayerPanel.viewingTomorrow
+                )
+                readonly property real prayerFrac: Model.dayFraction(rawTime)
+                readonly property real riseFrac: activeDayData ? Model.dayFraction(activeDayData.Sunrise) : 0.25
+                readonly property real setFrac: activeDayData ? Model.dayFraction(activeDayData.Maghrib) : 0.75
+                readonly property real refFrac: Math.max(0, Math.min(1, prayerPanel.activeRefMinutes / 1440))
+                readonly property bool picked: isNotifiable && !prayerPanel.editingLocation && !prayerPanel.viewingTomorrow && prayerPanel.cursorIndex === notifyIdx
+                readonly property real baseFill: isNext ? 0.11 : (isDaytimePrayer ? 0.07 : 0.038)
+                readonly property real fillAlpha: (cardHover.hovered || picked) ? baseFill + 0.045 : baseFill
+                readonly property int pad: Style.space(14)
 
-                Behavior on width {
-                  NumberAnimation {
-                    duration: Style.duration(160)
-                    easing.type: Easing.Bezier
-                    easing.bezierCurve: Style.easeOut
+                width: cardsColumn.width
+                implicitHeight: cardInner.implicitHeight + pad * 2
+                radius: Style.cornerRadius
+                color: Util.mix(Commons.Color.popups.background, prayerPanel.foreground, fillAlpha)
+                border.width: isNext || picked ? 1 : 0
+                border.color: picked
+                  ? prayerPanel.accent
+                  : (isNext ? Qt.alpha(prayerPanel.accent, 0.45) : "transparent")
+                opacity: isNotifiable ? 1.0 : 0.75
+
+                Behavior on color {
+                  ColorAnimation { duration: Style.duration(120) }
+                }
+
+                HoverHandler { id: cardHover }
+
+                MouseArea {
+                  anchors.fill: parent
+                  enabled: prayerCard.isNotifiable
+                  hoverEnabled: true
+                  cursorShape: prayerCard.isNotifiable ? Qt.PointingHandCursor : Qt.ArrowCursor
+                  onEntered: if (prayerCard.isNotifiable && !prayerPanel.editingLocation && !prayerPanel.viewingTomorrow) prayerPanel.cursorIndex = prayerCard.notifyIdx
+                  onExited: if (prayerPanel.cursorIndex === prayerCard.notifyIdx) prayerPanel.cursorIndex = -1
+                  onClicked: if (prayerPanel.h && prayerCard.isNotifiable) prayerPanel.h.toggleNotify(prayerCard.modelData)
+                }
+
+                Column {
+                  id: cardInner
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  anchors.leftMargin: prayerCard.pad
+                  anchors.rightMargin: prayerCard.pad
+                  spacing: Style.space(8)
+
+                  // Top row: Name + Bell + Large Time
+                  Column {
+                    width: parent.width
+                    spacing: Style.space(2)
+
+                    RowLayout {
+                      width: parent.width
+                      spacing: Style.space(8)
+
+                      Text {
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        text: strings.t("prayer." + prayerCard.modelData)
+                        color: prayerPanel.foreground
+                        font.family: prayerPanel.fontFamily
+                        font.pixelSize: Style.font.subtitle
+                        font.bold: true
+                        elide: Text.ElideRight
+                      }
+
+                      Item {
+                        visible: prayerCard.isNotifiable
+                        Layout.preferredWidth: Style.space(20)
+                        Layout.preferredHeight: Style.space(20)
+                        Layout.alignment: Qt.AlignVCenter
+
+                        Text {
+                          anchors.centerIn: parent
+                          textFormat: Text.PlainText
+                          text: prayerCard.notifyOn ? "\u{F009A}" : "\u{F009B}"
+                          color: prayerCard.notifyOn ? prayerPanel.foreground : prayerPanel.dim
+                          opacity: prayerCard.notifyOn ? 0.85 : 0.4
+                          font.family: prayerPanel.fontFamily
+                          font.pixelSize: Style.font.body
+                        }
+
+                        HoverHandler { id: cardBellHover }
+
+                        PanelToolTip {
+                          visible: prayerCard.isNotifiable && cardBellHover.hovered
+                          text: prayerCard.notifyOn ? strings.t("notify.on") : strings.t("notify.off")
+                          fontFamily: prayerPanel.fontFamily
+                        }
+                      }
+
+                      Text {
+                        textFormat: Text.PlainText
+                        text: prayerPanel.h ? prayerPanel.h.formatClockString(prayerCard.rawTime) : ""
+                        color: prayerCard.isNext ? prayerPanel.accent : prayerPanel.foreground
+                        font.family: prayerPanel.fontFamily
+                        font.pixelSize: Style.font.title
+                        font.bold: true
+                        Layout.alignment: Qt.AlignVCenter
+                      }
+                    }
+
+                    // Second row: Status subtitle + Relative delta
+                    RowLayout {
+                      width: parent.width
+                      spacing: Style.space(8)
+
+                      Text {
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        text: {
+                          if (prayerPanel.viewingTomorrow) return strings.t("status.tomorrow")
+                          if (prayerCard.isNext) return strings.t("status.next")
+                          if (!prayerCard.isNotifiable) return strings.t("status.sunrise")
+                          return prayerCard.deltaMin > 0 ? strings.t("status.upcoming") : strings.t("status.passed")
+                        }
+                        color: prayerCard.isNext ? prayerPanel.accent : prayerPanel.dim
+                        font.family: prayerPanel.fontFamily
+                        font.pixelSize: Style.font.caption
+                        elide: Text.ElideRight
+                      }
+
+                      Text {
+                        textFormat: Text.PlainText
+                        text: prayerPanel.formatDelta(prayerCard.deltaMin)
+                        color: prayerCard.isNext ? prayerPanel.foreground : prayerPanel.dim
+                        font.family: prayerPanel.fontFamily
+                        font.pixelSize: Style.font.caption
+                        font.bold: prayerCard.isNext
+                      }
+                    }
+                  }
+
+                  // Bottom row: Interactive 24h Daylight & Prayer Timeline Strip
+                  Item {
+                    id: stripItem
+                    width: parent.width
+                    height: Style.space(14)
+
+                    readonly property real trackH: Math.max(2, Style.space(3))
+                    readonly property real dotSize: Style.space(9)
+                    readonly property real usableW: Math.max(1, width - dotSize)
+                    function xForFrac(f) {
+                      var frac = LayoutMirroring.enabled ? (1 - f) : f
+                      return Math.max(0, Math.min(usableW, frac * usableW))
+                    }
+
+                    // Base 24h track
+                    Rectangle {
+                      anchors.left: parent.left
+                      anchors.right: parent.right
+                      anchors.verticalCenter: parent.verticalCenter
+                      height: stripItem.trackH
+                      radius: height / 2
+                      color: Qt.alpha(prayerPanel.foreground, 0.10)
+
+                      // Lit daylight span (Sunrise -> Maghrib)
+                      Rectangle {
+                        readonly property real x0: Math.min(stripItem.xForFrac(prayerCard.riseFrac), stripItem.xForFrac(prayerCard.setFrac))
+                        readonly property real x1: Math.max(stripItem.xForFrac(prayerCard.riseFrac), stripItem.xForFrac(prayerCard.setFrac))
+                        x: x0
+                        width: Math.max(0, x1 - x0)
+                        height: parent.height
+                        radius: height / 2
+                        color: Qt.alpha(prayerPanel.foreground, 0.28)
+                      }
+                    }
+
+                    // Current / scrubbed time tick
+                    Rectangle {
+                      x: stripItem.xForFrac(prayerCard.refFrac) + stripItem.dotSize / 2 - width / 2
+                      anchors.verticalCenter: parent.verticalCenter
+                      width: 2
+                      height: Style.space(8)
+                      radius: 1
+                      color: prayerPanel.scrubMinutes >= 0
+                        ? prayerPanel.accent
+                        : Qt.alpha(prayerPanel.foreground, 0.55)
+                    }
+
+                    // Prayer position dot (golden for daytime/next, white for night)
+                    Rectangle {
+                      x: stripItem.xForFrac(prayerCard.prayerFrac)
+                      anchors.verticalCenter: parent.verticalCenter
+                      width: stripItem.dotSize
+                      height: stripItem.dotSize
+                      radius: width / 2
+                      color: prayerCard.isNext
+                        ? prayerPanel.accent
+                        : (prayerCard.isDaytimePrayer ? prayerPanel.daylightDot : prayerPanel.foreground)
+                      border.width: prayerCard.isNext ? 2 : 0
+                      border.color: Qt.alpha(prayerPanel.foreground, 0.9)
+                    }
+
+                    // Interactive scrub MouseArea on the timeline strip
+                    MouseArea {
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      preventStealing: true
+                      cursorShape: Qt.SizeHorCursor
+                      onPressed: function(mouse) {
+                        var rawFrac = Math.max(0, Math.min(1, mouse.x / Math.max(1, width)))
+                        var f = LayoutMirroring.enabled ? (1 - rawFrac) : rawFrac
+                        prayerPanel.scrubMinutes = Math.round(f * 1439)
+                      }
+                      onPositionChanged: function(mouse) {
+                        if (!(mouse.buttons & Qt.LeftButton)) return
+                        var rawFrac = Math.max(0, Math.min(1, mouse.x / Math.max(1, width)))
+                        var f = LayoutMirroring.enabled ? (1 - rawFrac) : rawFrac
+                        prayerPanel.scrubMinutes = Math.round(f * 1439)
+                      }
+                      onReleased: prayerPanel.scrubMinutes = -1
+                      onCanceled: prayerPanel.scrubMinutes = -1
+                    }
                   }
                 }
               }
             }
+          }
 
-            Item {
-              width: parent.width
-              implicitHeight: Math.max(prevCaption.implicitHeight, nextCaption.implicitHeight)
+          // ---- Bottom "+ Change city" Button (World Clock "+ Add a city" style)
+          BorderSurface {
+            visible: !prayerPanel.showingOptions && !prayerPanel.editingLocation && prayerPanel.h !== null
+            width: parent.width
+            implicitHeight: addCityRow.implicitHeight + Style.space(16)
+            radius: Style.cornerRadius
+            color: addCityMouse.containsMouse
+              ? Style.hoverFillFor(prayerPanel.foreground, prayerPanel.accent)
+              : "transparent"
+            borderSpec: Border.controlSpec(addCityMouse.containsMouse ? "hover-cursor" : "normal", prayerPanel.foreground, prayerPanel.accent)
+
+            Row {
+              id: addCityRow
+              anchors.centerIn: parent
+              spacing: Style.space(8)
 
               Text {
-                id: prevCaption
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
-                text: (prayerPanel.h && prayerPanel.h.prevKey !== "")
-                  ? strings.t("prayer." + prayerPanel.h.prevKey)
-                  : ""
+                text: "+"
                 color: prayerPanel.dim
                 font.family: prayerPanel.fontFamily
-                font.pixelSize: Style.font.caption
+                font.pixelSize: Style.font.body
+                font.bold: true
               }
 
               Text {
-                id: nextCaption
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
-                text: (prayerPanel.h && prayerPanel.h.nextKey !== "")
-                  ? strings.t("prayer." + prayerPanel.h.nextKey)
-                  : ""
-                color: prayerPanel.dim
+                text: (prayerPanel.h && prayerPanel.h.locationLabel !== "")
+                  ? strings.t("city.changeWithName").arg(prayerPanel.h.locationLabel)
+                  : strings.t("city.add")
+                color: prayerPanel.foreground
                 font.family: prayerPanel.fontFamily
-                font.pixelSize: Style.font.caption
+                font.pixelSize: Style.font.body
               }
+            }
+
+            MouseArea {
+              id: addCityMouse
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: prayerPanel.startEditingLocation()
             }
           }
 
-          PanelSeparator {
-            visible: !prayerPanel.showingOptions && prayerPanel.h !== null && prayerPanel.h.today !== null
-            foreground: prayerPanel.foreground
-          }
-
-          // ---- Schedule View (Today / Tomorrow)
+          // ---- Inline City & Country Picker + Saved Cities
           Column {
-            visible: !prayerPanel.showingOptions && prayerPanel.h !== null && prayerPanel.h.today !== null
+            visible: prayerPanel.editingLocation && !prayerPanel.showingOptions
             width: parent.width
             spacing: Style.space(8)
 
-            RowLayout {
+            TextField {
+              id: locationField
               width: parent.width
-              spacing: Style.space(8)
+              trailingPadding: cancelLocationBtn.width + Style.space(8)
+              placeholderText: strings.t("location.search")
+              foreground: prayerPanel.foreground
+              font.family: prayerPanel.fontFamily
 
-              PanelSectionHeader {
-                Layout.fillWidth: true
-                text: {
-                  if (prayerPanel.viewingTomorrow) {
-                    var tHijri = (prayerPanel.h && prayerPanel.h.tomorrow && prayerPanel.h.tomorrow.hijri)
-                      ? strings.t("hijri").arg(prayerPanel.h.tomorrow.hijri.day)
-                        .arg(Commons.I18n.rightToLeft ? (prayerPanel.h.tomorrow.hijri.monthAr || prayerPanel.h.tomorrow.hijri.monthEn) : (prayerPanel.h.tomorrow.hijri.monthEn || prayerPanel.h.tomorrow.hijri.monthAr))
-                        .arg(prayerPanel.h.tomorrow.hijri.year)
-                      : ""
-                    return tHijri ? strings.t("section.tomorrow").arg(tHijri) : strings.t("section.tomorrow.plain")
+              onTextChanged: if (prayerPanel.editingLocation) geocodeDebounce.restart()
+
+              Keys.onPressed: function(event) {
+                if (event.key === Qt.Key_Escape) {
+                  prayerPanel.cancelEditingLocation()
+                  event.accepted = true
+                } else if (event.key === Qt.Key_Down) {
+                  if (prayerPanel.suggestionIndex < prayerPanel.locationSuggestions.length - 1) {
+                    prayerPanel.suggestionIndex++
                   }
-                  return (prayerPanel.h && prayerPanel.h.hijriLine !== "")
-                    ? strings.t("section.today").arg(prayerPanel.h.hijriLine)
-                    : strings.t("section.today.plain")
+                  event.accepted = true
+                } else if (event.key === Qt.Key_Up) {
+                  if (prayerPanel.suggestionIndex > 0) {
+                    prayerPanel.suggestionIndex--
+                  }
+                  event.accepted = true
+                } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                  prayerPanel.selectSuggestion(prayerPanel.suggestionIndex)
+                  event.accepted = true
                 }
-                foreground: prayerPanel.foreground
-                fontFamily: prayerPanel.fontFamily
               }
 
-              BorderSurface {
-                visible: prayerPanel.h !== null && prayerPanel.h.tomorrow !== null
-                implicitWidth: daySwitchText.implicitWidth + Style.space(12)
-                implicitHeight: daySwitchText.implicitHeight + Style.space(4)
-                radius: Style.cornerRadius
-                color: daySwitchMouse.containsMouse
-                  ? Style.hoverFillFor(prayerPanel.foreground, prayerPanel.accent)
-                  : (prayerPanel.viewingTomorrow ? Style.selectedFillFor(prayerPanel.foreground, prayerPanel.accent) : "transparent")
-                borderSpec: Border.controlSpec(prayerPanel.viewingTomorrow ? "selected" : "normal", prayerPanel.foreground, prayerPanel.accent)
+              PanelActionButton {
+                id: cancelLocationBtn
+                anchors.right: parent.right
+                anchors.rightMargin: Style.space(4)
+                anchors.verticalCenter: parent.verticalCenter
+                iconText: "✕"
+                fontSize: Style.font.bodySmall
+                tooltipText: strings.t("location.cancel")
+                foreground: prayerPanel.foreground
+                fontFamily: prayerPanel.fontFamily
+                onClicked: prayerPanel.cancelEditingLocation()
+              }
+            }
 
-                Text {
-                  id: daySwitchText
-                  anchors.centerIn: parent
-                  textFormat: Text.PlainText
-                  text: prayerPanel.viewingTomorrow ? strings.t("day.today") : strings.t("day.tomorrow")
-                  color: prayerPanel.foreground
-                  font.family: prayerPanel.fontFamily
-                  font.pixelSize: Style.font.caption
-                  font.bold: prayerPanel.viewingTomorrow
-                }
+            // Saved / recent cities quick-switch chips
+            Flow {
+              visible: prayerPanel.locationSuggestions.length === 0 && prayerPanel.h !== null && prayerPanel.h.savedCities.length > 0
+              width: parent.width
+              spacing: Style.space(6)
 
-                MouseArea {
-                  id: daySwitchMouse
-                  anchors.fill: parent
-                  hoverEnabled: true
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: prayerPanel.viewingTomorrow = !prayerPanel.viewingTomorrow
+              Repeater {
+                model: prayerPanel.h ? prayerPanel.h.savedCities : []
+
+                delegate: BorderSurface {
+                  required property var modelData
+                  readonly property bool isCurrent: prayerPanel.h && prayerPanel.h.location && prayerPanel.h.location.name === modelData.name
+                  implicitWidth: savedRow.implicitWidth + Style.space(12)
+                  implicitHeight: savedRow.implicitHeight + Style.space(6)
+                  radius: Style.cornerRadius
+                  color: chipMouse.containsMouse
+                    ? Style.hoverFillFor(prayerPanel.foreground, prayerPanel.accent)
+                    : (isCurrent ? Style.selectedFillFor(prayerPanel.foreground, prayerPanel.accent) : Qt.alpha(prayerPanel.foreground, 0.06))
+                  borderSpec: isCurrent
+                    ? Border.controlSpec("selected", prayerPanel.foreground, prayerPanel.accent)
+                    : Border.none()
+
+                  Row {
+                    id: savedRow
+                    anchors.centerIn: parent
+                    spacing: Style.space(4)
+
+                    Text {
+                      textFormat: Text.PlainText
+                      text: modelData.name
+                      color: prayerPanel.foreground
+                      font.family: prayerPanel.fontFamily
+                      font.pixelSize: Style.font.caption
+                      font.bold: isCurrent
+                    }
+                  }
+
+                  MouseArea {
+                    id: chipMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                      if (prayerPanel.h) prayerPanel.h.saveLocation(modelData)
+                      prayerPanel.cancelEditingLocation()
+                    }
+                  }
                 }
               }
             }
 
             Column {
-              id: rowsColumn
+              visible: prayerPanel.locationSuggestions.length > 0
               width: parent.width
-              spacing: Style.spacing.md
+              spacing: Style.space(2)
 
               Repeater {
-                model: Model.DISPLAY_KEYS
+                model: prayerPanel.locationSuggestions
 
                 delegate: CursorSurface {
-                  id: rowSurface
-                  required property string modelData
-                  readonly property int notifyIdx: Model.NOTIFY_KEYS.indexOf(modelData)
-                  readonly property bool isNotifiable: notifyIdx >= 0
-                  readonly property var activeDayData: prayerPanel.viewingTomorrow
-                    ? (prayerPanel.h ? prayerPanel.h.tomorrow : null)
-                    : (prayerPanel.h ? prayerPanel.h.today : null)
-                  readonly property bool isNext: prayerPanel.h !== null
-                    && prayerPanel.h.nextKey === modelData
-                    && (prayerPanel.viewingTomorrow ? prayerPanel.h.nextIsTomorrow : !prayerPanel.h.nextIsTomorrow)
-                  readonly property bool notifyOn: isNotifiable && prayerPanel.h !== null && prayerPanel.h.isNotifyEnabled(modelData)
-                  readonly property string rawTime: activeDayData ? (activeDayData[modelData] || "") : ""
-
-                  width: rowsColumn.width
-                  implicitHeight: rowLayout.implicitHeight + Style.spacing.rowPaddingX
-                  hasCursor: isNotifiable && !prayerPanel.editingLocation && !prayerPanel.viewingTomorrow && prayerPanel.cursorIndex === notifyIdx
-                  current: isNext
+                  required property var modelData
+                  required property int index
+                  width: parent.width
+                  implicitHeight: sugRow.implicitHeight + Style.spacing.rowPaddingX
+                  hasCursor: index === prayerPanel.suggestionIndex
                   foreground: prayerPanel.foreground
                   accent: prayerPanel.accent
-                  opacity: isNotifiable ? 1.0 : 0.6
 
                   MouseArea {
                     anchors.fill: parent
-                    visible: rowSurface.isNotifiable
-                    enabled: rowSurface.isNotifiable
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onEntered: if (!prayerPanel.editingLocation && !prayerPanel.viewingTomorrow) prayerPanel.cursorIndex = rowSurface.notifyIdx
-                    onExited: if (prayerPanel.cursorIndex === rowSurface.notifyIdx) prayerPanel.cursorIndex = -1
-                    onClicked: if (prayerPanel.h) prayerPanel.h.toggleNotify(rowSurface.modelData)
+                    onEntered: prayerPanel.suggestionIndex = index
+                    onClicked: prayerPanel.selectSuggestion(index)
                   }
 
                   RowLayout {
-                    id: rowLayout
+                    id: sugRow
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.leftMargin: Style.space(10)
                     anchors.rightMargin: Style.space(10)
-                    spacing: Style.space(8)
-
-                    ColumnLayout {
-                      Layout.fillWidth: true
-                      spacing: Style.space(1)
-
-                      Text {
-                        Layout.fillWidth: true
-                        textFormat: Text.PlainText
-                        text: strings.t("prayer." + rowSurface.modelData)
-                        color: prayerPanel.foreground
-                        font.family: prayerPanel.fontFamily
-                        font.pixelSize: Style.font.body
-                        font.bold: rowSurface.isNext
-                        elide: Text.ElideRight
-                      }
-
-                      Text {
-                        Layout.fillWidth: true
-                        visible: rowSurface.isNext && prayerPanel.h !== null && prayerPanel.h.countdownText !== ""
-                        textFormat: Text.PlainText
-                        text: prayerPanel.h ? prayerPanel.h.countdownText : ""
-                        color: prayerPanel.dim
-                        font.family: prayerPanel.fontFamily
-                        font.pixelSize: Style.font.caption
-                        elide: Text.ElideRight
-                      }
-                    }
+                    spacing: Style.space(6)
 
                     Text {
                       textFormat: Text.PlainText
-                      text: prayerPanel.h ? prayerPanel.h.formatClockString(rowSurface.rawTime) : ""
+                      text: modelData.name
                       color: prayerPanel.foreground
                       font.family: prayerPanel.fontFamily
                       font.pixelSize: Style.font.body
-                      font.bold: rowSurface.isNext
-                      Layout.alignment: Qt.AlignVCenter
+                      font.bold: true
                     }
 
-                    Item {
-                      Layout.preferredWidth: Style.space(22)
-                      Layout.preferredHeight: Style.space(22)
-                      Layout.alignment: Qt.AlignVCenter
-
-                      Text {
-                        visible: rowSurface.isNotifiable
-                        anchors.centerIn: parent
-                        textFormat: Text.PlainText
-                        text: rowSurface.notifyOn ? "\u{F009A}" : "\u{F009B}"
-                        color: prayerPanel.foreground
-                        opacity: rowSurface.notifyOn ? 0.9 : 0.35
-                        font.family: prayerPanel.fontFamily
-                        font.pixelSize: Style.font.icon
-
-                        Behavior on opacity {
-                          NumberAnimation {
-                            duration: Style.duration(140)
-                            easing.type: Easing.OutCubic
-                          }
-                        }
-                      }
-
-                      HoverHandler {
-                        id: bellHover
-                        enabled: rowSurface.isNotifiable
-                      }
-
-                      PanelToolTip {
-                        visible: rowSurface.isNotifiable && bellHover.hovered
-                        text: rowSurface.notifyOn ? strings.t("notify.on") : strings.t("notify.off")
-                        fontFamily: prayerPanel.fontFamily
-                      }
+                    Text {
+                      Layout.fillWidth: true
+                      visible: modelData.description !== ""
+                      textFormat: Text.PlainText
+                      text: modelData.description
+                      color: prayerPanel.dim
+                      font.family: prayerPanel.fontFamily
+                      font.pixelSize: Style.font.bodySmall
+                      elide: Text.ElideRight
                     }
                   }
                 }
@@ -938,24 +1034,13 @@ Panel {
           }
 
           Text {
-            visible: prayerPanel.h !== null && prayerPanel.h.today !== null && prayerPanel.h.effectiveErrorText !== ""
+            visible: prayerPanel.h !== null && prayerPanel.h.effectiveErrorText !== ""
             width: parent.width
             textFormat: Text.PlainText
             text: prayerPanel.h ? prayerPanel.h.effectiveErrorText : ""
             color: prayerPanel.urgent
             font.family: prayerPanel.fontFamily
             font.pixelSize: Style.font.bodySmall
-            wrapMode: Text.WordWrap
-          }
-
-          Text {
-            visible: prayerPanel.h !== null && prayerPanel.h.today !== null
-            width: parent.width
-            textFormat: Text.PlainText
-            text: prayerPanel.showingOptions ? strings.t("hint.options") : strings.t("hint")
-            color: prayerPanel.dim
-            font.family: prayerPanel.fontFamily
-            font.pixelSize: Style.font.caption
             wrapMode: Text.WordWrap
           }
         }

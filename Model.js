@@ -578,6 +578,38 @@ function notifyEnabled(settings, key) {
   return settings["notify" + String(key)] !== false
 }
 
+function minutesOfDay(hhmm) {
+  var parsed = parseTime(hhmm)
+  if (!parsed) return -1
+  var parts = parsed.split(":")
+  return parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10)
+}
+
+function dayFraction(hhmm) {
+  var m = minutesOfDay(hhmm)
+  if (m < 0) return 0
+  return Math.max(0, Math.min(1, m / 1440))
+}
+
+function isDaytime(today, now, offsetMinutes) {
+  if (!today || typeof today !== "object") return true
+  var rise = minutesOfDay(today.Sunrise)
+  var set = minutesOfDay(today.Maghrib)
+  if (rise < 0 || set < 0) return true
+  var nowDate = now instanceof Date ? now : new Date(now)
+  var p = hasOffset(offsetMinutes)
+    ? zoneParts(nowDate.getTime(), offsetMinutes)
+    : { hours: nowDate.getHours(), minutes: nowDate.getMinutes() }
+  var curMin = p.hours * 60 + p.minutes
+  return curMin >= rise && curMin < set
+}
+
+function relativeDeltaMinutes(targetHhmm, refMinutes, isTomorrow) {
+  var tMin = minutesOfDay(targetHhmm)
+  if (tMin < 0 || typeof refMinutes !== "number" || !isFinite(refMinutes)) return 0
+  return tMin + (isTomorrow ? 1440 : 0) - Math.round(refMinutes)
+}
+
 function msUntilNextMidnight(now, offsetMinutes, resolved) {
   var base = now instanceof Date ? now : new Date(now)
   if (resolved && resolved.nextMidnight && isFinite(resolved.nextMidnight.ms)) {
