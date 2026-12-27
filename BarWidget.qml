@@ -27,6 +27,7 @@ BarWidget {
   property var nextAt: null
   property bool nextIsTomorrow: false
   property var now: new Date()
+  property int tzOffsetMinutes: -(new Date().getTimezoneOffset())
   property bool soon: false
   property bool loading: false
   property bool fetchFailed: false
@@ -48,14 +49,18 @@ BarWidget {
 
   function formatTime(dateObj) {
     if (!dateObj) return ""
-    return dateObj.toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), "HH:mm")
+    var p = Model.zoneParts(dateObj.getTime(), root.tzOffsetMinutes)
+    var wall = new Date(p.year, p.month, p.day, p.hours, p.minutes, 0, 0)
+    return wall.toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), "HH:mm")
   }
 
   function formatClockString(hhmm) {
     if (!hhmm) return ""
-    var d = Model.toDate(new Date(), hhmm)
-    if (!d) return ""
-    return formatTime(d)
+    var parsed = Model.parseTime(hhmm)
+    if (!parsed) return ""
+    var parts = parsed.split(":")
+    var wall = new Date(2000, 0, 1, parseInt(parts[0], 10), parseInt(parts[1], 10), 0, 0)
+    return wall.toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), "HH:mm")
   }
 
   function isNotifyEnabled(key) {
@@ -92,8 +97,8 @@ BarWidget {
     root.save("notify" + key, !Model.notifyEnabled(root.settings, key))
   }
 
-  readonly property var prevAt: root.today ? Model.previousPrayerAt(root.today, root.now) : null
-  readonly property string prevKey: root.today ? Model.previousPrayerKey(root.today, root.now) : ""
+  readonly property var prevAt: root.today ? Model.previousPrayerAt(root.today, root.now, root.tzOffsetMinutes) : null
+  readonly property string prevKey: root.today ? Model.previousPrayerKey(root.today, root.now, root.tzOffsetMinutes) : ""
   readonly property real progress: Model.progressFraction(root.prevAt, root.nextAt, root.now)
 
   readonly property string countdownText: {
@@ -170,7 +175,7 @@ BarWidget {
 
   function scheduleMidnight() {
     midnightTimer.stop()
-    midnightTimer.interval = Model.msUntilNextMidnight(new Date())
+    midnightTimer.interval = Model.msUntilNextMidnight(new Date(), root.tzOffsetMinutes)
     midnightTimer.start()
   }
 
@@ -189,11 +194,18 @@ BarWidget {
   }
 
   function refresh() {
-    if (todayProc.running) return
+    if (tzProc.running || todayProc.running) return
     retryTimer.stop()
     root.location = Model.resolveLocation(root.settings || {})
     root.loading = true
-    root.startTodayFetch()
+    if (root.location.timezone !== "") {
+      tzProc.command = ["env", "TZ=" + root.location.timezone, "date", "+%z"]
+      tzProc.running = true
+    } else {
+      root.tzOffsetMinutes = -(new Date().getTimezoneOffset())
+      root.scheduleMidnight()
+      root.startTodayFetch()
+    }
   }
 
   function startTodayFetch() {
@@ -202,7 +214,7 @@ BarWidget {
       return
     }
     var nowDate = new Date()
-    var key = Model.dateKey(nowDate)
+    var key = Model.dateKey(nowDate, root.tzOffsetMinutes)
     var url = Model.timingsUrl(key, root.location.latitude, root.location.longitude, root.location.timezone)
     todayProc.pendingDayKey = key
     todayProc.command = ["curl", "-fsS", "--max-time", "8", "--max-filesize", "65536", url]
@@ -212,8 +224,8 @@ BarWidget {
   function startTomorrowFetch() {
     if (!root.location || tomorrowProc.running) return
     var nowDate = new Date()
-    var nextDay = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() + 1)
-    var key = Model.dateKey(nextDay)
+    var nextDay = new Date(nowDate.getTime() + 86400000)
+    var key = Model.dateKey(nextDay, root.tzOffsetMinutes)
     var url = Model.timingsUrl(key, root.location.latitude, root.location.longitude, root.location.timezone)
     tomorrowProc.command = ["curl", "-fsS", "--max-time", "8", "--max-filesize", "65536", url]
     tomorrowProc.running = true
@@ -250,7 +262,7 @@ BarWidget {
   function recompute() {
     var nowDate = new Date()
     root.now = nowDate
-    var currentDayKey = Model.dateKey(nowDate)
+    var currentDayKey = Model.dateKey(nowDate, root.tzOffsetMinutes)
     if (root.todayKey !== "" && root.todayKey !== currentDayKey) {
       root.scheduleMidnight()
       root.refresh()
@@ -265,7 +277,7 @@ BarWidget {
       soonTimer.stop()
       return
     }
-    var next = Model.nextPrayer(root.today, root.tomorrow, nowDate)
+    var next = Model.nextPrayer(root.today, root.tomorrow, nowDate, root.tzOffsetMinutes)
     if (!next) {
       root.nextKey = ""
       root.nextAt = null
@@ -309,6 +321,19 @@ BarWidget {
     initialized = true
     scheduleMidnight()
     refresh()
+  }
+
+  Process {
+    id: tzProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var parsedOffset = Model.parseUtcOffset(text)
+        root.tzOffsetMinutes = parsedOffset !== null ? parsedOffset : -(new Date().getTimezoneOffset())
+        root.scheduleMidnight()
+        root.startTodayFetch()
+      }
+    }
   }
 
   Process {
@@ -383,7 +408,7 @@ BarWidget {
       if (root.nextAt && root.nextKey !== "") {
         var delta = nowDate.getTime() - root.nextAt.getTime()
         if (delta >= -2000 && delta <= 2 * 60 * 1000) {
-          var notifyId = Model.dateKey(root.nextAt) + ":" + root.nextKey
+          var notifyId = Model.dateKey(root.nextAt, root.tzOffsetMinutes) + ":" + root.nextKey
           if (root.lastNotifiedKey !== notifyId) {
             root.lastNotifiedKey = notifyId
             if (Model.notifyEnabled(root.settings, root.nextKey)) {

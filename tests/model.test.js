@@ -10,7 +10,7 @@ function loadModel() {
   const source = raw.replace(/^\s*\.pragma\s+library\s*\n/, "")
   const fn = new Function(
     source +
-      "\nreturn { NOTIFY_KEYS, parseGeo, parseTimings, parseTime, parseGeocodingResults, geocodeUrl, dateKey, toDate, nextPrayer, previousPrayer, previousPrayerAt, previousPrayerKey, progressFraction, countdownParts, notifyEnabled, resolveLocation, timingsUrl, neutralizeMarkup, msUntilNextMidnight };"
+      "\nreturn { NOTIFY_KEYS, parseGeo, parseTimings, parseTime, parseUtcOffset, zoneParts, parseGeocodingResults, geocodeUrl, dateKey, toDate, nextPrayer, previousPrayer, previousPrayerAt, previousPrayerKey, progressFraction, countdownParts, notifyEnabled, resolveLocation, timingsUrl, neutralizeMarkup, msUntilNextMidnight };"
   )
   return fn()
 }
@@ -295,5 +295,38 @@ assert.deepStrictEqual(geoSuggestions[0], {
   timezone: "Europe/Paris"
 })
 assert.deepStrictEqual(Model.parseGeocodingResults("{bad"), [])
+
+// 13. Cross-timezone dateKey, toDate, nextPrayer, previousPrayer, msUntilNextMidnight
+assert.strictEqual(Model.parseUtcOffset("+0900\n"), 540)
+assert.strictEqual(Model.parseUtcOffset("-0500"), -300)
+assert.strictEqual(Model.parseUtcOffset("+05:30"), 330)
+assert.strictEqual(Model.parseUtcOffset("bad"), null)
+
+// At 2026-12-27 20:00 UTC:
+// - In Tokyo (UTC+9, +540 min), it is already 2026-12-28 05:00!
+// - In New York (UTC-5, -300 min), it is 2026-12-27 15:00!
+const utcInstant = new Date(Date.UTC(2026, 11, 27, 20, 0, 0))
+assert.strictEqual(Model.dateKey(utcInstant, 540), "28-12-2026")
+assert.strictEqual(Model.dateKey(utcInstant, -300), "27-12-2026")
+
+// Tokyo at 05:00 JST on Dec 28 -> next prayer is Fajr at 05:35 JST (= Dec 27 20:35 UTC)
+const tokyoNext = Model.nextPrayer(parsedToday, parsedTomorrow, utcInstant, 540)
+assert.strictEqual(tokyoNext.key, "Fajr")
+assert.strictEqual(tokyoNext.isTomorrow, false)
+assert.strictEqual(tokyoNext.at.toISOString(), "2026-12-27T20:35:00.000Z")
+
+// New York at 15:00 EST on Dec 27 -> next prayer is Asr at 15:26 EST (= Dec 27 20:26 UTC)
+const nyNext = Model.nextPrayer(parsedToday, parsedTomorrow, utcInstant, -300)
+assert.strictEqual(nyNext.key, "Asr")
+assert.strictEqual(nyNext.isTomorrow, false)
+assert.strictEqual(nyNext.at.toISOString(), "2026-12-27T20:26:00.000Z")
+
+// New York previous prayer at 15:00 EST -> Dhuhr at 12:22 EST (= Dec 27 17:22 UTC)
+const nyPrev = Model.previousPrayerAt(parsedToday, utcInstant, -300)
+assert.strictEqual(nyPrev.toISOString(), "2026-12-27T17:22:00.000Z")
+
+// Tokyo next midnight + 1 min from 2026-12-27 20:00 UTC (05:00 JST Dec 28) -> 2026-12-29 00:01 JST = 19h 1m away
+const tokyoMidnightMs = Model.msUntilNextMidnight(utcInstant, 540)
+assert.strictEqual(tokyoMidnightMs, (19 * 60 + 1) * 60 * 1000)
 
 console.log("All Model.js tests passed.")

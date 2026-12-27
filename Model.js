@@ -176,28 +176,66 @@ function geocodeUrl(query) {
     + "&count=5&language=en&format=json"
 }
 
-function dateKey(d) {
+function parseUtcOffset(text) {
+  if (typeof text !== "string") return null
+  var m = /^\s*([+-])(\d{2}):?(\d{2})\s*$/.exec(text)
+  if (!m) return null
+  var sign = m[1] === "-" ? -1 : 1
+  var hours = parseInt(m[2], 10)
+  var minutes = parseInt(m[3], 10)
+  if (isNaN(hours) || isNaN(minutes) || hours > 14 || minutes >= 60) return null
+  var total = sign * (hours * 60 + minutes)
+  if (total < -840 || total > 840) return null
+  return total
+}
+
+function zoneParts(nowMs, offsetMinutes) {
+  var shifted = new Date(Number(nowMs) + Number(offsetMinutes) * 60000)
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth(),
+    day: shifted.getUTCDate(),
+    hours: shifted.getUTCHours(),
+    minutes: shifted.getUTCMinutes()
+  }
+}
+
+function hasOffset(offsetMinutes) {
+  return typeof offsetMinutes === "number" && isFinite(offsetMinutes)
+}
+
+function dateKey(d, offsetMinutes) {
   var date = d instanceof Date ? d : new Date(d)
+  if (hasOffset(offsetMinutes)) {
+    var p = zoneParts(date.getTime(), offsetMinutes)
+    return pad2(p.day) + "-" + pad2(p.month + 1) + "-" + String(p.year)
+  }
   return pad2(date.getDate()) + "-" + pad2(date.getMonth() + 1) + "-" + String(date.getFullYear())
 }
 
-function toDate(baseDate, hhmm) {
+function toDate(baseDate, hhmm, offsetMinutes) {
   var parsed = parseTime(hhmm)
   if (!parsed) return null
   var parts = parsed.split(":")
+  var hours = parseInt(parts[0], 10)
+  var minutes = parseInt(parts[1], 10)
   var base = baseDate instanceof Date ? baseDate : new Date(baseDate)
+  if (hasOffset(offsetMinutes)) {
+    var p = zoneParts(base.getTime(), offsetMinutes)
+    return new Date(Date.UTC(p.year, p.month, p.day, hours, minutes, 0, 0) - offsetMinutes * 60000)
+  }
   return new Date(
     base.getFullYear(),
     base.getMonth(),
     base.getDate(),
-    parseInt(parts[0], 10),
-    parseInt(parts[1], 10),
+    hours,
+    minutes,
     0,
     0
   )
 }
 
-function nextPrayer(today, tomorrow, now) {
+function nextPrayer(today, tomorrow, now, offsetMinutes) {
   if (!today || typeof today !== "object") return null
   var nowDate = now instanceof Date ? now : new Date(now)
   var nowMs = nowDate.getTime()
@@ -205,7 +243,7 @@ function nextPrayer(today, tomorrow, now) {
 
   for (var i = 0; i < PRAYER_KEYS.length; i++) {
     var key = PRAYER_KEYS[i]
-    var at = toDate(nowDate, today[key])
+    var at = toDate(nowDate, today[key], offsetMinutes)
     if (at && at.getTime() > nowMs) {
       return {
         key: key,
@@ -215,9 +253,11 @@ function nextPrayer(today, tomorrow, now) {
     }
   }
 
-  var nextDay = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() + 1)
+  var nextDay = hasOffset(offsetMinutes)
+    ? new Date(nowMs + 86400000)
+    : new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() + 1)
   var fajrTime = (tomorrow && typeof tomorrow === "object" && tomorrow.Fajr) ? tomorrow.Fajr : today.Fajr
-  var nextAt = toDate(nextDay, fajrTime)
+  var nextAt = toDate(nextDay, fajrTime, offsetMinutes)
   if (!nextAt) return null
   return {
     key: "Fajr",
@@ -280,7 +320,7 @@ function timingsUrl(dayKey, lat, lon, tz, methodId) {
   return url
 }
 
-function previousPrayer(today, now) {
+function previousPrayer(today, now, offsetMinutes) {
   if (!today || typeof today !== "object") return null
   var nowDate = now instanceof Date ? now : new Date(now)
   var nowMs = nowDate.getTime()
@@ -289,25 +329,27 @@ function previousPrayer(today, now) {
   var latest = null
   for (var i = 0; i < PRAYER_KEYS.length; i++) {
     var key = PRAYER_KEYS[i]
-    var at = toDate(nowDate, today[key])
+    var at = toDate(nowDate, today[key], offsetMinutes)
     if (at && at.getTime() <= nowMs) {
       latest = { key: key, at: at }
     }
   }
   if (latest) return latest
 
-  var prevDay = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() - 1)
-  var ishaAt = toDate(prevDay, today.Isha)
+  var prevDay = hasOffset(offsetMinutes)
+    ? new Date(nowMs - 86400000)
+    : new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() - 1)
+  var ishaAt = toDate(prevDay, today.Isha, offsetMinutes)
   return ishaAt ? { key: "Isha", at: ishaAt } : null
 }
 
-function previousPrayerAt(today, now) {
-  var prev = previousPrayer(today, now)
+function previousPrayerAt(today, now, offsetMinutes) {
+  var prev = previousPrayer(today, now, offsetMinutes)
   return prev ? prev.at : null
 }
 
-function previousPrayerKey(today, now) {
-  var prev = previousPrayer(today, now)
+function previousPrayerKey(today, now, offsetMinutes) {
+  var prev = previousPrayer(today, now, offsetMinutes)
   return prev ? prev.key : ""
 }
 
@@ -342,8 +384,13 @@ function notifyEnabled(settings, key) {
   return settings["notify" + String(key)] !== false
 }
 
-function msUntilNextMidnight(now) {
+function msUntilNextMidnight(now, offsetMinutes) {
   var base = now instanceof Date ? now : new Date(now)
+  if (hasOffset(offsetMinutes)) {
+    var p = zoneParts(base.getTime(), offsetMinutes)
+    var nextMidnightMs = Date.UTC(p.year, p.month, p.day + 1, 0, 1, 0, 0) - offsetMinutes * 60000
+    return Math.max(1000, nextMidnightMs - base.getTime())
+  }
   var nextMidnightPlusOneMin = new Date(
     base.getFullYear(),
     base.getMonth(),
