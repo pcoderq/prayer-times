@@ -189,6 +189,74 @@ function parseUtcOffset(text) {
   return total
 }
 
+function isoDateFromKey(dayKey) {
+  var m = /^(\d{2})-(\d{2})-(\d{4})$/.exec(String(dayKey || ""))
+  if (!m) return ""
+  return m[3] + "-" + m[2] + "-" + m[1]
+}
+
+function shiftIsoDate(isoDate, deltaDays) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDate || ""))
+  if (!m) return ""
+  var d = new Date(Date.UTC(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10) + deltaDays))
+  return String(d.getUTCFullYear()) + "-" + pad2(d.getUTCMonth() + 1) + "-" + pad2(d.getUTCDate())
+}
+
+function buildResolveInput(todayDayKey, today, tomorrow) {
+  if (!today || typeof today !== "object") return null
+  var todayIso = isoDateFromKey(todayDayKey)
+  if (!todayIso) return null
+  var prevIso = shiftIsoDate(todayIso, -1)
+  var nextIso = shiftIsoDate(todayIso, 1)
+  if (!prevIso || !nextIso) return null
+
+  var keys = []
+  var lines = []
+  for (var i = 0; i < PRAYER_KEYS.length; i++) {
+    var k = PRAYER_KEYS[i]
+    var t = parseTime(today[k])
+    if (!t) return null
+    keys.push(k)
+    lines.push(todayIso + " " + t)
+  }
+
+  var prevIsha = parseTime(today.Isha)
+  var nextFajr = parseTime((tomorrow && typeof tomorrow === "object" && tomorrow.Fajr) ? tomorrow.Fajr : today.Fajr)
+  if (!prevIsha || !nextFajr) return null
+
+  keys.push("yesterdayIsha")
+  lines.push(prevIso + " " + prevIsha)
+  keys.push("tomorrowFajr")
+  lines.push(nextIso + " " + nextFajr)
+  keys.push("nextMidnight")
+  lines.push(nextIso + " 00:01")
+
+  return {
+    keys: keys,
+    payload: lines.join("\n") + "\n"
+  }
+}
+
+function parseResolvedSchedule(keys, stdoutText) {
+  if (!Array.isArray(keys) || typeof stdoutText !== "string") return null
+  var rawLines = stdoutText.trim().split(/\r?\n/)
+  if (rawLines.length < keys.length) return null
+
+  var out = {}
+  for (var i = 0; i < keys.length; i++) {
+    var m = /^\s*(-?\d+)\s+([+-]\d{2}:?\d{2})\s*$/.exec(rawLines[i])
+    if (!m) return null
+    var sec = parseInt(m[1], 10)
+    var off = parseUtcOffset(m[2])
+    if (!isFinite(sec) || off === null) return null
+    out[keys[i]] = {
+      ms: sec * 1000,
+      offsetMinutes: off
+    }
+  }
+  return out
+}
+
 function zoneParts(nowMs, offsetMinutes) {
   var shifted = new Date(Number(nowMs) + Number(offsetMinutes) * 60000)
   return {
@@ -235,7 +303,7 @@ function toDate(baseDate, hhmm, offsetMinutes) {
   )
 }
 
-function nextPrayer(today, tomorrow, now, offsetMinutes) {
+function nextPrayer(today, tomorrow, now, offsetMinutes, resolved) {
   if (!today || typeof today !== "object") return null
   var nowDate = now instanceof Date ? now : new Date(now)
   var nowMs = nowDate.getTime()
@@ -243,13 +311,25 @@ function nextPrayer(today, tomorrow, now, offsetMinutes) {
 
   for (var i = 0; i < PRAYER_KEYS.length; i++) {
     var key = PRAYER_KEYS[i]
-    var at = toDate(nowDate, today[key], offsetMinutes)
+    var entry = resolved && resolved[key] ? resolved[key] : null
+    var at = entry ? new Date(entry.ms) : toDate(nowDate, today[key], offsetMinutes)
     if (at && at.getTime() > nowMs) {
       return {
         key: key,
         at: at,
+        offsetMinutes: entry ? entry.offsetMinutes : offsetMinutes,
         isTomorrow: false
       }
+    }
+  }
+
+  var tomorrowEntry = resolved && resolved.tomorrowFajr ? resolved.tomorrowFajr : null
+  if (tomorrowEntry) {
+    return {
+      key: "Fajr",
+      at: new Date(tomorrowEntry.ms),
+      offsetMinutes: tomorrowEntry.offsetMinutes,
+      isTomorrow: true
     }
   }
 
@@ -262,6 +342,7 @@ function nextPrayer(today, tomorrow, now, offsetMinutes) {
   return {
     key: "Fajr",
     at: nextAt,
+    offsetMinutes: offsetMinutes,
     isTomorrow: true
   }
 }
@@ -320,7 +401,7 @@ function timingsUrl(dayKey, lat, lon, tz, methodId) {
   return url
 }
 
-function previousPrayer(today, now, offsetMinutes) {
+function previousPrayer(today, now, offsetMinutes, resolved) {
   if (!today || typeof today !== "object") return null
   var nowDate = now instanceof Date ? now : new Date(now)
   var nowMs = nowDate.getTime()
@@ -329,12 +410,18 @@ function previousPrayer(today, now, offsetMinutes) {
   var latest = null
   for (var i = 0; i < PRAYER_KEYS.length; i++) {
     var key = PRAYER_KEYS[i]
-    var at = toDate(nowDate, today[key], offsetMinutes)
+    var entry = resolved && resolved[key] ? resolved[key] : null
+    var at = entry ? new Date(entry.ms) : toDate(nowDate, today[key], offsetMinutes)
     if (at && at.getTime() <= nowMs) {
       latest = { key: key, at: at }
     }
   }
   if (latest) return latest
+
+  var prevEntry = resolved && resolved.yesterdayIsha ? resolved.yesterdayIsha : null
+  if (prevEntry) {
+    return { key: "Isha", at: new Date(prevEntry.ms) }
+  }
 
   var prevDay = hasOffset(offsetMinutes)
     ? new Date(nowMs - 86400000)
@@ -343,13 +430,13 @@ function previousPrayer(today, now, offsetMinutes) {
   return ishaAt ? { key: "Isha", at: ishaAt } : null
 }
 
-function previousPrayerAt(today, now, offsetMinutes) {
-  var prev = previousPrayer(today, now, offsetMinutes)
+function previousPrayerAt(today, now, offsetMinutes, resolved) {
+  var prev = previousPrayer(today, now, offsetMinutes, resolved)
   return prev ? prev.at : null
 }
 
-function previousPrayerKey(today, now, offsetMinutes) {
-  var prev = previousPrayer(today, now, offsetMinutes)
+function previousPrayerKey(today, now, offsetMinutes, resolved) {
+  var prev = previousPrayer(today, now, offsetMinutes, resolved)
   return prev ? prev.key : ""
 }
 
@@ -384,8 +471,11 @@ function notifyEnabled(settings, key) {
   return settings["notify" + String(key)] !== false
 }
 
-function msUntilNextMidnight(now, offsetMinutes) {
+function msUntilNextMidnight(now, offsetMinutes, resolved) {
   var base = now instanceof Date ? now : new Date(now)
+  if (resolved && resolved.nextMidnight && isFinite(resolved.nextMidnight.ms)) {
+    return Math.max(1000, resolved.nextMidnight.ms - base.getTime())
+  }
   if (hasOffset(offsetMinutes)) {
     var p = zoneParts(base.getTime(), offsetMinutes)
     var nextMidnightMs = Date.UTC(p.year, p.month, p.day + 1, 0, 1, 0, 0) - offsetMinutes * 60000

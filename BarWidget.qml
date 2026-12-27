@@ -28,6 +28,8 @@ BarWidget {
   property bool nextIsTomorrow: false
   property var now: new Date()
   property int tzOffsetMinutes: -(new Date().getTimezoneOffset())
+  property int nextOffsetMinutes: -(new Date().getTimezoneOffset())
+  property var resolvedSchedule: null
   property bool soon: false
   property bool loading: false
   property bool fetchFailed: false
@@ -49,7 +51,7 @@ BarWidget {
 
   function formatTime(dateObj) {
     if (!dateObj) return ""
-    var p = Model.zoneParts(dateObj.getTime(), root.tzOffsetMinutes)
+    var p = Model.zoneParts(dateObj.getTime(), root.nextOffsetMinutes)
     var wall = new Date(p.year, p.month, p.day, p.hours, p.minutes, 0, 0)
     return wall.toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), "HH:mm")
   }
@@ -97,8 +99,8 @@ BarWidget {
     root.save("notify" + key, !Model.notifyEnabled(root.settings, key))
   }
 
-  readonly property var prevAt: root.today ? Model.previousPrayerAt(root.today, root.now, root.tzOffsetMinutes) : null
-  readonly property string prevKey: root.today ? Model.previousPrayerKey(root.today, root.now, root.tzOffsetMinutes) : ""
+  readonly property var prevAt: root.today ? Model.previousPrayerAt(root.today, root.now, root.tzOffsetMinutes, root.resolvedSchedule) : null
+  readonly property string prevKey: root.today ? Model.previousPrayerKey(root.today, root.now, root.tzOffsetMinutes, root.resolvedSchedule) : ""
   readonly property real progress: Model.progressFraction(root.prevAt, root.nextAt, root.now)
 
   readonly property string countdownText: {
@@ -175,7 +177,7 @@ BarWidget {
 
   function scheduleMidnight() {
     midnightTimer.stop()
-    midnightTimer.interval = Model.msUntilNextMidnight(new Date(), root.tzOffsetMinutes)
+    midnightTimer.interval = Model.msUntilNextMidnight(new Date(), root.tzOffsetMinutes, root.resolvedSchedule)
     midnightTimer.start()
   }
 
@@ -197,6 +199,7 @@ BarWidget {
     if (tzProc.running || todayProc.running) return
     retryTimer.stop()
     root.location = Model.resolveLocation(root.settings || {})
+    root.resolvedSchedule = null
     root.loading = true
     if (root.location.timezone !== "") {
       tzProc.command = ["env", "TZ=" + root.location.timezone, "date", "+%z"]
@@ -206,6 +209,21 @@ BarWidget {
       root.scheduleMidnight()
       root.startTodayFetch()
     }
+  }
+
+  function startResolveSchedule() {
+    if (!root.today || root.todayKey === "") return
+    var req = Model.buildResolveInput(root.todayKey, root.today, root.tomorrow)
+    if (!req) return
+    if (resolveTimesProc.running) resolveTimesProc.running = false
+    resolveTimesProc.pendingKeys = req.keys
+    resolveTimesProc.pendingPayload = req.payload
+    var tz = root.location && root.location.timezone ? root.location.timezone : ""
+    resolveTimesProc.command = tz !== ""
+      ? ["env", "TZ=" + tz, "date", "-f", "-", "+%s %z"]
+      : ["date", "-f", "-", "+%s %z"]
+    resolveTimesProc.stdinEnabled = true
+    resolveTimesProc.running = true
   }
 
   function startTodayFetch() {
@@ -277,10 +295,11 @@ BarWidget {
       soonTimer.stop()
       return
     }
-    var next = Model.nextPrayer(root.today, root.tomorrow, nowDate, root.tzOffsetMinutes)
+    var next = Model.nextPrayer(root.today, root.tomorrow, nowDate, root.tzOffsetMinutes, root.resolvedSchedule)
     if (!next) {
       root.nextKey = ""
       root.nextAt = null
+      root.nextOffsetMinutes = root.tzOffsetMinutes
       root.nextIsTomorrow = false
       root.soon = false
       eventTimer.stop()
@@ -289,6 +308,7 @@ BarWidget {
     }
     root.nextKey = next.key
     root.nextAt = next.at
+    root.nextOffsetMinutes = typeof next.offsetMinutes === "number" ? next.offsetMinutes : root.tzOffsetMinutes
     root.nextIsTomorrow = !!next.isTomorrow
     root.armEventTimer(nowDate)
     root.armSoonTimer(nowDate)
@@ -349,11 +369,13 @@ BarWidget {
         }
         root.today = parsed
         root.todayKey = todayProc.pendingDayKey
+        root.resolvedSchedule = null
         root.loading = false
         root.fetchFailed = false
         root.errorText = ""
         root.retryCount = 0
         root.recompute()
+        root.startResolveSchedule()
         root.startTomorrowFetch()
       }
     }
@@ -367,6 +389,30 @@ BarWidget {
         var parsed = Model.parseTimings(text)
         if (!parsed) return
         root.tomorrow = parsed
+        root.recompute()
+        root.startResolveSchedule()
+      }
+    }
+  }
+
+  Process {
+    id: resolveTimesProc
+    property var pendingKeys: []
+    property string pendingPayload: ""
+    onStarted: {
+      if (stdinEnabled) {
+        write(pendingPayload)
+        pendingPayload = ""
+        stdinEnabled = false
+      }
+    }
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var parsed = Model.parseResolvedSchedule(resolveTimesProc.pendingKeys, text)
+        if (!parsed) return
+        root.resolvedSchedule = parsed
+        root.scheduleMidnight()
         root.recompute()
       }
     }

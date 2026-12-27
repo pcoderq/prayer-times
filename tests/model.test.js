@@ -10,7 +10,7 @@ function loadModel() {
   const source = raw.replace(/^\s*\.pragma\s+library\s*\n/, "")
   const fn = new Function(
     source +
-      "\nreturn { NOTIFY_KEYS, parseGeo, parseTimings, parseTime, parseUtcOffset, zoneParts, parseGeocodingResults, geocodeUrl, dateKey, toDate, nextPrayer, previousPrayer, previousPrayerAt, previousPrayerKey, progressFraction, countdownParts, notifyEnabled, resolveLocation, timingsUrl, neutralizeMarkup, msUntilNextMidnight };"
+      "\nreturn { NOTIFY_KEYS, parseGeo, parseTimings, parseTime, parseUtcOffset, zoneParts, buildResolveInput, parseResolvedSchedule, parseGeocodingResults, geocodeUrl, dateKey, toDate, nextPrayer, previousPrayer, previousPrayerAt, previousPrayerKey, progressFraction, countdownParts, notifyEnabled, resolveLocation, timingsUrl, neutralizeMarkup, msUntilNextMidnight };"
   )
   return fn()
 }
@@ -328,5 +328,53 @@ assert.strictEqual(nyPrev.toISOString(), "2026-12-27T17:22:00.000Z")
 // Tokyo next midnight + 1 min from 2026-12-27 20:00 UTC (05:00 JST Dec 28) -> 2026-12-29 00:01 JST = 19h 1m away
 const tokyoMidnightMs = Model.msUntilNextMidnight(utcInstant, 540)
 assert.strictEqual(tokyoMidnightMs, (19 * 60 + 1) * 60 * 1000)
+
+// 14. Per-prayer resolved timestamps across a DST transition
+// Suppose refresh ran at 00:30 EDT (-0400), but clocks fall back at 02:00 to EST (-0500).
+// Even though offsetAtRefresh is -240, Fajr (05:35) and later prayers have -0500 (-300).
+const dstReq = Model.buildResolveInput("01-11-2026", parsedToday, parsedTomorrow)
+assert.ok(dstReq)
+assert.strictEqual(dstReq.keys.length, 8)
+assert.ok(dstReq.payload.includes("2026-11-01 05:35\n"))
+assert.ok(dstReq.payload.includes("2026-10-31 19:17\n"))
+assert.ok(dstReq.payload.includes("2026-11-02 05:36\n"))
+assert.ok(dstReq.payload.includes("2026-11-02 00:01\n"))
+
+// Simulated `date -f - "+%s %z"` output where yesterdayIsha is -0400 and today's prayers are -0500
+const fajrUtcSec = Math.floor(Date.UTC(2026, 10, 1, 10, 35, 0) / 1000) // 05:35 EST (-0500) = 10:35 UTC
+const dhuhrUtcSec = Math.floor(Date.UTC(2026, 10, 1, 17, 22, 0) / 1000)
+const asrUtcSec = Math.floor(Date.UTC(2026, 10, 1, 20, 26, 0) / 1000)
+const maghribUtcSec = Math.floor(Date.UTC(2026, 10, 1, 22, 47, 0) / 1000)
+const ishaUtcSec = Math.floor(Date.UTC(2026, 10, 2, 0, 17, 0) / 1000)
+const yIshaUtcSec = Math.floor(Date.UTC(2026, 9, 31, 23, 17, 0) / 1000) // 19:17 EDT (-0400) = 23:17 UTC
+const tFajrUtcSec = Math.floor(Date.UTC(2026, 10, 2, 10, 36, 0) / 1000)
+const nextMidUtcSec = Math.floor(Date.UTC(2026, 10, 2, 5, 1, 0) / 1000)
+
+const dstStdout = [
+  `${fajrUtcSec} -0500`,
+  `${dhuhrUtcSec} -0500`,
+  `${asrUtcSec} -0500`,
+  `${maghribUtcSec} -0500`,
+  `${ishaUtcSec} -0500`,
+  `${yIshaUtcSec} -0400`,
+  `${tFajrUtcSec} -0500`,
+  `${nextMidUtcSec} -0500`
+].join("\n")
+
+const resolvedDst = Model.parseResolvedSchedule(dstReq.keys, dstStdout)
+assert.ok(resolvedDst)
+// At 09:45 UTC (04:45 EST, after fall-back), even if stale tzOffsetMinutes was -240,
+// nextPrayer uses resolvedDst.Fajr (-0500 -> 10:35 UTC) rather than -0400 (09:35 UTC)!
+const dstCheckNow = new Date(Date.UTC(2026, 10, 1, 9, 45, 0))
+const dstNext = Model.nextPrayer(parsedToday, parsedTomorrow, dstCheckNow, -240, resolvedDst)
+assert.strictEqual(dstNext.key, "Fajr")
+assert.strictEqual(dstNext.offsetMinutes, -300)
+assert.strictEqual(dstNext.at.toISOString(), "2026-11-01T10:35:00.000Z")
+
+const dstPrev = Model.previousPrayerAt(parsedToday, dstCheckNow, -240, resolvedDst)
+assert.strictEqual(dstPrev.toISOString(), "2026-10-31T23:17:00.000Z")
+
+const dstMidMs = Model.msUntilNextMidnight(dstCheckNow, -240, resolvedDst)
+assert.strictEqual(dstMidMs, Date.UTC(2026, 10, 2, 5, 1, 0) - dstCheckNow.getTime())
 
 console.log("All Model.js tests passed.")
