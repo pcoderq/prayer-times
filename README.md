@@ -2,6 +2,8 @@
 
 An Omarchy shell bar widget & interactive panel displaying the next Islamic prayer time, live countdown, daily schedule, and per-prayer desktop notifications.
 
+![Prayer Times preview](preview.png)
+
 ## Features
 
 - **Bar indicator**: Shows the mosque icon, next prayer name, and time (e.g. `󱠧  Asr 15:18`), highlighting in your theme's accent color 10 minutes before prayer time.
@@ -22,9 +24,26 @@ omarchy plugin add https://github.com/pcoderq/prayer-times.git --enable
 omarchy bar put digordi.prayer-times --section right
 ```
 
+## Remove
+
+```bash
+omarchy plugin remove digordi.prayer-times --yes
+```
+
+## External Dependencies
+
+- **System tools**: `curl` (HTTPS requests) and `omarchy-notification-send` (desktop prayer notifications).
+- **Network APIs**:
+  - `https://api.aladhan.com/v1/timings/` — daily prayer times and Hijri date (fetched once per day, on city change, or manual refresh).
+  - `https://geocoding-api.open-meteo.com/v1/search` — city/country search when the user opens the location picker.
+
 ## Development & Tests
 
 ```bash
 node tests/model.test.js
 omarchy plugin validate .
 ```
+
+## License
+
+[MIT](LICENSE)

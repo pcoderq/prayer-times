@@ -4,6 +4,7 @@
   "name": "Prayer Times",
   "version": "1.2.0",
   "author": "digordi",
+  "license": "MIT",
   "description": "Next prayer time with daily schedule. Makes a daily HTTPS request to api.aladhan.com for the configured city (auto-selecting the regional calculation method) and searches cities via geocoding-api.open-meteo.com on user input.",
   "kinds": ["bar-widget"],
   "entryPoints": {
