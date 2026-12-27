@@ -413,8 +413,8 @@ assert.strictEqual(Model.relativeDeltaMinutes("15:26", 13 * 60 + 26, false), 120
 assert.strictEqual(Model.relativeDeltaMinutes("05:35", 20 * 60 + 35, true), 540)
 assert.strictEqual(Model.prayerGlyph("Fajr"), "\u{F059C}")
 assert.strictEqual(Model.prayerGlyph("Sunrise"), "\u{F059C}")
-assert.strictEqual(Model.prayerGlyph("Dhuhr"), "\u{F0599}")
-assert.strictEqual(Model.prayerGlyph("Asr"), "\u{F0599}")
+assert.strictEqual(Model.prayerGlyph("Dhuhr"), "\u{F05A8}")
+assert.strictEqual(Model.prayerGlyph("Asr"), "\u{F05A8}")
 assert.strictEqual(Model.prayerGlyph("Maghrib"), "\u{F0594}")
 assert.strictEqual(Model.prayerGlyph("Isha"), "\u{F0594}")
 

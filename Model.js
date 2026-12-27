@@ -593,9 +593,9 @@ function dayFraction(hhmm) {
 
 function prayerGlyph(key) {
   if (key === "Fajr" || key === "Sunrise") return "\u{F059C}"
-  if (key === "Dhuhr" || key === "Asr") return "\u{F0599}"
+  if (key === "Dhuhr" || key === "Asr") return "\u{F05A8}"
   if (key === "Maghrib" || key === "Isha") return "\u{F0594}"
-  return "\u{F0599}"
+  return "\u{F05A8}"
 }
 
 function isDaytime(today, now, offsetMinutes) {

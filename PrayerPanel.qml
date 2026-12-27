@@ -354,7 +354,7 @@ Panel {
                     textFormat: Text.PlainText
                     text: parent.heroKey !== ""
                       ? Model.prayerGlyph(parent.heroKey)
-                      : (prayerPanel.isDayNow ? "\u{F0599}" : "\u{F0594}")
+                      : (prayerPanel.isDayNow ? "\u{F05A8}" : "\u{F0594}")
                     color: parent.isNightPrayer ? prayerPanel.foreground : prayerPanel.daylightDot
                     font.family: prayerPanel.fontFamily
                     font.pixelSize: Style.font.title
