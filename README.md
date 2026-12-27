@@ -2,7 +2,7 @@
 
 An Omarchy shell bar widget & interactive panel displaying the next Islamic prayer time, live countdown, daily schedule, and per-prayer desktop notifications.
 
-![Prayer Times preview](preview.png)
+![Prayer Times preview](preview.jpg)
 
 ## Features
 
