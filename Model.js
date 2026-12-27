@@ -1,0 +1,357 @@
+.pragma library
+
+var MAX_RESPONSE_BYTES = 65536
+var DEFAULT_LOCATION = {
+  name: "Marrakech",
+  country: "Morocco",
+  latitude: 31.6295,
+  longitude: -7.9811,
+  timezone: "Africa/Casablanca"
+}
+var PRAYER_KEYS = ["Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"]
+var NOTIFY_KEYS = ["Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"]
+var DISPLAY_KEYS = ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha"]
+var TIMEZONE_RE = /^[A-Za-z_]+(\/[A-Za-z0-9_+\-]+){0,2}$/
+var TIME_RE = /^\s*(\d{1,2}):(\d{2})(?:\s.*)?$/
+var CONTROL_RE = /[\u0000-\u001F\u007F]/g
+
+function capString(value, maxLen) {
+  if (typeof value !== "string") return ""
+  var cleaned = value.replace(CONTROL_RE, "").trim()
+  if (cleaned.length > maxLen) cleaned = cleaned.slice(0, maxLen)
+  return cleaned
+}
+
+function neutralizeMarkup(value) {
+  var s = typeof value === "string" ? value : (value === null || value === undefined ? "" : String(value))
+  return s.replace(CONTROL_RE, "").replace(/</g, "\u2039").replace(/>/g, "\u203A").trim()
+}
+
+function pad2(n) {
+  return (n < 10 ? "0" : "") + String(n)
+}
+
+function parseTime(value) {
+  if (typeof value !== "string") return null
+  var m = TIME_RE.exec(value)
+  if (!m) return null
+  var hours = parseInt(m[1], 10)
+  var minutes = parseInt(m[2], 10)
+  if (isNaN(hours) || isNaN(minutes) || hours < 0 || hours >= 24 || minutes < 0 || minutes >= 60) {
+    return null
+  }
+  return pad2(hours) + ":" + pad2(minutes)
+}
+
+function parseGeo(text) {
+  if (typeof text !== "string" || text.length === 0 || text.length > MAX_RESPONSE_BYTES) {
+    return null
+  }
+  var parsed
+  try {
+    parsed = JSON.parse(text)
+  } catch (e) {
+    return null
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null
+  if (parsed.latitude === null || parsed.latitude === undefined || parsed.latitude === "") return null
+  if (parsed.longitude === null || parsed.longitude === undefined || parsed.longitude === "") return null
+
+  var lat = Number(parsed.latitude)
+  var lon = Number(parsed.longitude)
+  if (!isFinite(lat) || !isFinite(lon)) return null
+  if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null
+
+  var name = capString(parsed.name, 64)
+  var tzRaw = typeof parsed.timezone === "string" ? parsed.timezone.trim() : ""
+  var timezone = TIMEZONE_RE.test(tzRaw) ? tzRaw : ""
+
+  return {
+    name: name,
+    latitude: lat,
+    longitude: lon,
+    timezone: timezone
+  }
+}
+
+function parseTimings(text) {
+  if (typeof text !== "string" || text.length === 0 || text.length > MAX_RESPONSE_BYTES) {
+    return null
+  }
+  var parsed
+  try {
+    parsed = JSON.parse(text)
+  } catch (e) {
+    return null
+  }
+  if (!parsed || typeof parsed !== "object" || !parsed.data || typeof parsed.data !== "object") {
+    return null
+  }
+  var rawTimings = parsed.data.timings
+  if (!rawTimings || typeof rawTimings !== "object") return null
+
+  var result = {}
+  for (var i = 0; i < DISPLAY_KEYS.length; i++) {
+    var key = DISPLAY_KEYS[i]
+    var t = parseTime(rawTimings[key])
+    if (!t) return null
+    result[key] = t
+  }
+
+  var hijri = null
+  var rawHijri = parsed.data.date && parsed.data.date.hijri ? parsed.data.date.hijri : null
+  if (rawHijri && typeof rawHijri === "object") {
+    var day = capString(rawHijri.day !== undefined && rawHijri.day !== null ? String(rawHijri.day) : "", 32)
+    var monthEn = capString(rawHijri.month && typeof rawHijri.month.en === "string" ? rawHijri.month.en : "", 32)
+    var monthAr = capString(rawHijri.month && typeof rawHijri.month.ar === "string" ? rawHijri.month.ar : "", 32)
+    var year = capString(rawHijri.year !== undefined && rawHijri.year !== null ? String(rawHijri.year) : "", 32)
+    if (day && (monthEn || monthAr) && year) {
+      hijri = {
+        day: day,
+        monthEn: monthEn,
+        monthAr: monthAr,
+        year: year
+      }
+    }
+  }
+  var methodName = ""
+  var rawMethod = parsed.data.meta && parsed.data.meta.method ? parsed.data.meta.method : null
+  if (rawMethod && typeof rawMethod.name === "string") {
+    methodName = capString(rawMethod.name, 64)
+  }
+  result.methodName = methodName
+  result.hijri = hijri
+  return result
+}
+
+function parseGeocodingResults(raw) {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_RESPONSE_BYTES) {
+    return []
+  }
+  var parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch (e) {
+    return []
+  }
+  var results = parsed && Array.isArray(parsed.results) ? parsed.results : null
+  if (!results || results.length === 0) return []
+
+  var out = []
+  for (var i = 0; i < results.length && out.length < 6; i++) {
+    var r = results[i]
+    if (!r || typeof r !== "object") continue
+    var name = capString(typeof r.name === "string" ? r.name : "", 64)
+    if (!name) continue
+    if (r.latitude === null || r.latitude === undefined || r.latitude === "") continue
+    if (r.longitude === null || r.longitude === undefined || r.longitude === "") continue
+    var lat = Number(r.latitude)
+    var lon = Number(r.longitude)
+    if (!isFinite(lat) || !isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) continue
+
+    var admin1 = capString(typeof r.admin1 === "string" ? r.admin1 : "", 40)
+    var country = capString(typeof r.country === "string" ? r.country : "", 64)
+    var descParts = []
+    if (admin1 && admin1 !== name) descParts.push(admin1)
+    if (country) descParts.push(country)
+    var tzRaw = typeof r.timezone === "string" ? r.timezone.trim() : ""
+    var timezone = TIMEZONE_RE.test(tzRaw) ? tzRaw : ""
+
+    out.push({
+      name: name,
+      country: country,
+      description: capString(descParts.join(", "), 80),
+      latitude: lat,
+      longitude: lon,
+      timezone: timezone
+    })
+  }
+  return out
+}
+
+function geocodeUrl(query) {
+  var q = capString(typeof query === "string" ? query : "", 80)
+  return "https://geocoding-api.open-meteo.com/v1/search?name="
+    + encodeURIComponent(q)
+    + "&count=5&language=en&format=json"
+}
+
+function dateKey(d) {
+  var date = d instanceof Date ? d : new Date(d)
+  return pad2(date.getDate()) + "-" + pad2(date.getMonth() + 1) + "-" + String(date.getFullYear())
+}
+
+function toDate(baseDate, hhmm) {
+  var parsed = parseTime(hhmm)
+  if (!parsed) return null
+  var parts = parsed.split(":")
+  var base = baseDate instanceof Date ? baseDate : new Date(baseDate)
+  return new Date(
+    base.getFullYear(),
+    base.getMonth(),
+    base.getDate(),
+    parseInt(parts[0], 10),
+    parseInt(parts[1], 10),
+    0,
+    0
+  )
+}
+
+function nextPrayer(today, tomorrow, now) {
+  if (!today || typeof today !== "object") return null
+  var nowDate = now instanceof Date ? now : new Date(now)
+  var nowMs = nowDate.getTime()
+  if (!isFinite(nowMs)) return null
+
+  for (var i = 0; i < PRAYER_KEYS.length; i++) {
+    var key = PRAYER_KEYS[i]
+    var at = toDate(nowDate, today[key])
+    if (at && at.getTime() > nowMs) {
+      return {
+        key: key,
+        at: at,
+        isTomorrow: false
+      }
+    }
+  }
+
+  var nextDay = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() + 1)
+  var fajrTime = (tomorrow && typeof tomorrow === "object" && tomorrow.Fajr) ? tomorrow.Fajr : today.Fajr
+  var nextAt = toDate(nextDay, fajrTime)
+  if (!nextAt) return null
+  return {
+    key: "Fajr",
+    at: nextAt,
+    isTomorrow: true
+  }
+}
+
+function resolveLocation(settings) {
+  var result = {
+    name: DEFAULT_LOCATION.name,
+    country: DEFAULT_LOCATION.country,
+    latitude: DEFAULT_LOCATION.latitude,
+    longitude: DEFAULT_LOCATION.longitude,
+    timezone: DEFAULT_LOCATION.timezone
+  }
+  if (!settings || typeof settings !== "object") return result
+
+  if (typeof settings.city === "string") {
+    var city = capString(settings.city, 64)
+    if (city !== "") {
+      result.name = city
+      if (typeof settings.country === "string") {
+        result.country = capString(settings.country, 64)
+      } else if (city !== DEFAULT_LOCATION.name) {
+        result.country = ""
+      }
+    }
+  }
+
+  var hasLat = settings.latitude !== null && settings.latitude !== undefined && String(settings.latitude).trim() !== ""
+  var hasLon = settings.longitude !== null && settings.longitude !== undefined && String(settings.longitude).trim() !== ""
+  if (hasLat && hasLon) {
+    var lat = Number(settings.latitude)
+    var lon = Number(settings.longitude)
+    if (isFinite(lat) && isFinite(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) {
+      result.latitude = lat
+      result.longitude = lon
+    }
+  }
+
+  if (typeof settings.timezone === "string") {
+    var tz = settings.timezone.trim()
+    if (TIMEZONE_RE.test(tz)) result.timezone = tz
+  }
+
+  return result
+}
+
+function timingsUrl(dayKey, lat, lon, tz, methodId) {
+  var url = "https://api.aladhan.com/v1/timings/" + encodeURIComponent(String(dayKey))
+    + "?latitude=" + encodeURIComponent(String(lat))
+    + "&longitude=" + encodeURIComponent(String(lon))
+  if (typeof methodId === "number" && isFinite(methodId) && methodId >= 0) {
+    url += "&method=" + String(Math.floor(methodId))
+  }
+  if (tz && typeof tz === "string" && TIMEZONE_RE.test(tz)) {
+    url += "&timezonestring=" + encodeURIComponent(tz)
+  }
+  return url
+}
+
+function previousPrayer(today, now) {
+  if (!today || typeof today !== "object") return null
+  var nowDate = now instanceof Date ? now : new Date(now)
+  var nowMs = nowDate.getTime()
+  if (!isFinite(nowMs)) return null
+
+  var latest = null
+  for (var i = 0; i < PRAYER_KEYS.length; i++) {
+    var key = PRAYER_KEYS[i]
+    var at = toDate(nowDate, today[key])
+    if (at && at.getTime() <= nowMs) {
+      latest = { key: key, at: at }
+    }
+  }
+  if (latest) return latest
+
+  var prevDay = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() - 1)
+  var ishaAt = toDate(prevDay, today.Isha)
+  return ishaAt ? { key: "Isha", at: ishaAt } : null
+}
+
+function previousPrayerAt(today, now) {
+  var prev = previousPrayer(today, now)
+  return prev ? prev.at : null
+}
+
+function previousPrayerKey(today, now) {
+  var prev = previousPrayer(today, now)
+  return prev ? prev.key : ""
+}
+
+function progressFraction(prevAt, nextAt, now) {
+  if (!prevAt || !nextAt || !now) return 0
+  var prevMs = (prevAt instanceof Date ? prevAt : new Date(prevAt)).getTime()
+  var nextMs = (nextAt instanceof Date ? nextAt : new Date(nextAt)).getTime()
+  var nowMs = (now instanceof Date ? now : new Date(now)).getTime()
+  if (!isFinite(prevMs) || !isFinite(nextMs) || !isFinite(nowMs)) return 0
+  var span = nextMs - prevMs
+  if (span <= 0) return 0
+  var frac = (nowMs - prevMs) / span
+  if (frac < 0) return 0
+  if (frac > 1) return 1
+  return frac
+}
+
+function countdownParts(ms) {
+  if (typeof ms !== "number" || !isFinite(ms) || ms <= 0) {
+    return { hours: 0, minutes: 0 }
+  }
+  var totalMinutes = Math.ceil(ms / 60000)
+  return {
+    hours: Math.floor(totalMinutes / 60),
+    minutes: totalMinutes % 60
+  }
+}
+
+function notifyEnabled(settings, key) {
+  if (!settings || typeof settings !== "object") return true
+  if (!key) return true
+  return settings["notify" + String(key)] !== false
+}
+
+function msUntilNextMidnight(now) {
+  var base = now instanceof Date ? now : new Date(now)
+  var nextMidnightPlusOneMin = new Date(
+    base.getFullYear(),
+    base.getMonth(),
+    base.getDate() + 1,
+    0,
+    1,
+    0,
+    0
+  )
+  return Math.max(1000, nextMidnightPlusOneMin.getTime() - base.getTime())
+}

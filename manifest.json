@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "id": "digordi.prayer-times",
+  "name": "Prayer Times",
+  "version": "1.2.0",
+  "author": "digordi",
+  "description": "Next prayer time with daily schedule. Makes a daily HTTPS request to api.aladhan.com for the configured city (auto-selecting the regional calculation method) and searches cities via geocoding-api.open-meteo.com on user input.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Prayer Times",
+    "description": "Next prayer time with daily schedule. Fetches timings from api.aladhan.com once a day for the configured city and searches cities via geocoding-api.open-meteo.com.",
+    "category": "Info",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "city": "Marrakech",
+      "country": "Morocco",
+      "latitude": "31.6295",
+      "longitude": "-7.9811",
+      "timezone": "Africa/Casablanca",
+      "notifyFajr": true,
+      "notifyDhuhr": true,
+      "notifyAsr": true,
+      "notifyMaghrib": true,
+      "notifyIsha": true
+    },
+    "schema": [
+      {
+        "key": "city",
+        "type": "string",
+        "label": "City name",
+        "defaultValue": "Marrakech"
+      },
+      {
+        "key": "country",
+        "type": "string",
+        "label": "Country name",
+        "defaultValue": "Morocco"
+      },
+      {
+        "key": "latitude",
+        "type": "string",
+        "label": "Latitude",
+        "defaultValue": "31.6295"
+      },
+      {
+        "key": "longitude",
+        "type": "string",
+        "label": "Longitude",
+        "defaultValue": "-7.9811"
+      },
+      {
+        "key": "timezone",
+        "type": "string",
+        "label": "IANA timezone",
+        "defaultValue": "Africa/Casablanca"
+      },
+      {
+        "key": "notifyFajr",
+        "type": "boolean",
+        "label": "Notify at Fajr",
+        "defaultValue": true
+      },
+      {
+        "key": "notifyDhuhr",
+        "type": "boolean",
+        "label": "Notify at Dhuhr",
+        "defaultValue": true
+      },
+      {
+        "key": "notifyAsr",
+        "type": "boolean",
+        "label": "Notify at Asr",
+        "defaultValue": true
+      },
+      {
+        "key": "notifyMaghrib",
+        "type": "boolean",
+        "label": "Notify at Maghrib",
+        "defaultValue": true
+      },
+      {
+        "key": "notifyIsha",
+        "type": "boolean",
+        "label": "Notify at Isha",
+        "defaultValue": true
+      }
+    ]
+  }
+}

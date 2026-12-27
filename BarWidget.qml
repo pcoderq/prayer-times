@@ -1,0 +1,437 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import qs.Commons as Commons
+import qs.Ui
+import "Model.js" as Model
+
+BarWidget {
+  id: root
+  moduleName: "digordi.prayer-times"
+  implicitWidth: button.implicitWidth
+  implicitHeight: button.implicitHeight
+
+  readonly property bool opened: panel.opened
+  readonly property bool popoutSwitchClosing: panel.popoutSwitchClosing
+
+  function open() { panel.open() }
+  function close() { panel.close() }
+  function closeForPopoutSwitch() { panel.closeForPopoutSwitch() }
+
+  property var location: null
+  property var today: null
+  property var tomorrow: null
+  property string todayKey: ""
+  property string nextKey: ""
+  property var nextAt: null
+  property bool nextIsTomorrow: false
+  property var now: new Date()
+  property bool soon: false
+  property bool loading: false
+  property bool fetchFailed: false
+  property string errorText: ""
+  property int retryCount: 0
+  property string lastNotifiedKey: ""
+  property bool initialized: false
+
+  readonly property string effectiveErrorText: root.errorText !== "" ? root.errorText : (root.fetchFailed ? strings.t("error") : "")
+  readonly property var displayKeys: Model.DISPLAY_KEYS
+  readonly property var notifyKeys: Model.NOTIFY_KEYS
+  readonly property var retryDelaysMs: [5 * 60 * 1000, 15 * 60 * 1000, 60 * 60 * 1000]
+  property int soonWindowMs: 10 * 60 * 1000
+
+  Commons.Translations {
+    id: strings
+    directory: Qt.resolvedUrl("i18n")
+  }
+
+  function formatTime(dateObj) {
+    if (!dateObj) return ""
+    return dateObj.toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), "HH:mm")
+  }
+
+  function formatClockString(hhmm) {
+    if (!hhmm) return ""
+    var d = Model.toDate(new Date(), hhmm)
+    if (!d) return ""
+    return formatTime(d)
+  }
+
+  function isNotifyEnabled(key) {
+    return Model.notifyEnabled(root.settings, key)
+  }
+
+  function save(key, value) {
+    var entry = Object.assign({}, root.settings || {}, { id: root.moduleName })
+    entry[key] = value
+    root.settings = entry
+    if (root.bar && root.bar.shell && typeof root.bar.shell.updateEntryInline === "function") {
+      root.bar.shell.updateEntryInline(root.moduleName, entry)
+    }
+  }
+
+  function saveLocation(loc) {
+    if (!loc || typeof loc !== "object") return
+    var entry = Object.assign({}, root.settings || {}, { id: root.moduleName })
+    entry.city = String(loc.name || "")
+    entry.country = String(loc.country || "")
+    entry.latitude = String(loc.latitude)
+    entry.longitude = String(loc.longitude)
+    entry.timezone = String(loc.timezone || "")
+    root.settings = entry
+    if (root.bar && root.bar.shell && typeof root.bar.shell.updateEntryInline === "function") {
+      root.bar.shell.updateEntryInline(root.moduleName, entry)
+    }
+    root.tomorrow = null
+    root.refresh()
+  }
+
+  function toggleNotify(key) {
+    if (!key || root.notifyKeys.indexOf(key) === -1) return
+    root.save("notify" + key, !Model.notifyEnabled(root.settings, key))
+  }
+
+  readonly property var prevAt: root.today ? Model.previousPrayerAt(root.today, root.now) : null
+  readonly property string prevKey: root.today ? Model.previousPrayerKey(root.today, root.now) : ""
+  readonly property real progress: Model.progressFraction(root.prevAt, root.nextAt, root.now)
+
+  readonly property string countdownText: {
+    if (!root.nextAt) return ""
+    var diff = root.nextAt.getTime() - root.now.getTime()
+    var parts = Model.countdownParts(diff)
+    if (parts.hours > 0) {
+      return strings.t("countdown.hm")
+        .arg(Commons.I18n.formatNumber(parts.hours))
+        .arg(Commons.I18n.formatNumber(parts.minutes))
+    }
+    if (parts.minutes > 0) {
+      return strings.t("countdown.m").arg(Commons.I18n.formatNumber(parts.minutes))
+    }
+    return strings.t("countdown.now")
+  }
+
+  readonly property string barTimeText: {
+    if (root.nextAt) return root.formatTime(root.nextAt)
+    if (root.nextKey !== "" && root.today && root.today[root.nextKey]) {
+      return root.formatClockString(root.today[root.nextKey])
+    }
+    return ""
+  }
+
+  readonly property string barLabel: {
+    var glyph = "\u{F1827}"
+    if (root.vertical || root.nextKey === "") return glyph
+    var prayerName = strings.t("prayer." + root.nextKey)
+    if (root.barTimeText !== "") return glyph + "  " + prayerName + " " + root.barTimeText
+    return glyph + "  " + prayerName
+  }
+
+  readonly property string locationLabel: {
+    if (!root.location || !root.location.name) return ""
+    if (root.location.country && root.location.country !== root.location.name) {
+      return root.location.name + ", " + root.location.country
+    }
+    return root.location.name
+  }
+
+  readonly property string tooltipLabel: {
+    if (root.nextKey !== "" && root.barTimeText !== "" && root.countdownText !== "") {
+      var prayerName = Model.neutralizeMarkup(strings.t("prayer." + root.nextKey))
+      var timeStr = Model.neutralizeMarkup(root.barTimeText)
+      var countdownStr = Model.neutralizeMarkup(root.countdownText)
+      var base = strings.t("tooltip.next").arg(prayerName).arg(timeStr).arg(countdownStr)
+      if (root.location && root.location.name) {
+        return base + " · " + Model.neutralizeMarkup(root.location.name)
+      }
+      return base
+    }
+    if (root.location && root.location.name) {
+      var method = (root.today && root.today.methodName) ? root.today.methodName : strings.t("method")
+      return Model.neutralizeMarkup(root.location.name) + " · " + Model.neutralizeMarkup(method)
+    }
+    return strings.t("tooltip.loading")
+  }
+
+  readonly property string hijriLine: {
+    if (!root.today || !root.today.hijri) return ""
+    var h = root.today.hijri
+    var month = Commons.I18n.rightToLeft ? (h.monthAr || h.monthEn) : (h.monthEn || h.monthAr)
+    if (!month) return ""
+    return strings.t("hijri").arg(h.day).arg(month).arg(h.year)
+  }
+
+  readonly property string metaLine: {
+    var loc = (root.location && root.location.name) ? root.location.name : ""
+    var hijri = root.hijriLine
+    if (loc && hijri) return strings.t("meta").arg(loc).arg(hijri)
+    return loc || hijri
+  }
+
+  function scheduleMidnight() {
+    midnightTimer.stop()
+    midnightTimer.interval = Model.msUntilNextMidnight(new Date())
+    midnightTimer.start()
+  }
+
+  function scheduleRetry() {
+    retryTimer.stop()
+    var idx = Math.min(root.retryCount, root.retryDelaysMs.length - 1)
+    retryTimer.interval = root.retryDelaysMs[idx]
+    root.retryCount = root.retryCount + 1
+    retryTimer.start()
+  }
+
+  function handleFetchFailure() {
+    root.loading = false
+    root.fetchFailed = true
+    root.scheduleRetry()
+  }
+
+  function refresh() {
+    if (todayProc.running) return
+    retryTimer.stop()
+    root.location = Model.resolveLocation(root.settings || {})
+    root.loading = true
+    root.startTodayFetch()
+  }
+
+  function startTodayFetch() {
+    if (!root.location) {
+      root.handleFetchFailure()
+      return
+    }
+    var nowDate = new Date()
+    var key = Model.dateKey(nowDate)
+    var url = Model.timingsUrl(key, root.location.latitude, root.location.longitude, root.location.timezone)
+    todayProc.pendingDayKey = key
+    todayProc.command = ["curl", "-fsS", "--max-time", "8", "--max-filesize", "65536", url]
+    todayProc.running = true
+  }
+
+  function startTomorrowFetch() {
+    if (!root.location || tomorrowProc.running) return
+    var nowDate = new Date()
+    var nextDay = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() + 1)
+    var key = Model.dateKey(nextDay)
+    var url = Model.timingsUrl(key, root.location.latitude, root.location.longitude, root.location.timezone)
+    tomorrowProc.command = ["curl", "-fsS", "--max-time", "8", "--max-filesize", "65536", url]
+    tomorrowProc.running = true
+  }
+
+  function armEventTimer(nowDate) {
+    eventTimer.stop()
+    if (!root.nextAt) return
+    var diff = root.nextAt.getTime() - nowDate.getTime()
+    if (diff <= 0) diff = 1000
+    var maxInterval = 6 * 60 * 60 * 1000
+    eventTimer.interval = Math.max(1000, Math.min(diff, maxInterval))
+    eventTimer.start()
+  }
+
+  function armSoonTimer(nowDate) {
+    soonTimer.stop()
+    if (!root.nextAt) {
+      root.soon = false
+      return
+    }
+    var remaining = root.nextAt.getTime() - nowDate.getTime()
+    if (remaining <= root.soonWindowMs) {
+      root.soon = true
+      return
+    }
+    root.soon = false
+    var waitMs = remaining - root.soonWindowMs
+    var maxInterval = 6 * 60 * 60 * 1000
+    soonTimer.interval = Math.max(1000, Math.min(waitMs, maxInterval))
+    soonTimer.start()
+  }
+
+  function recompute() {
+    var nowDate = new Date()
+    root.now = nowDate
+    var currentDayKey = Model.dateKey(nowDate)
+    if (root.todayKey !== "" && root.todayKey !== currentDayKey) {
+      root.scheduleMidnight()
+      root.refresh()
+      return
+    }
+    if (!root.today) {
+      root.nextKey = ""
+      root.nextAt = null
+      root.nextIsTomorrow = false
+      root.soon = false
+      eventTimer.stop()
+      soonTimer.stop()
+      return
+    }
+    var next = Model.nextPrayer(root.today, root.tomorrow, nowDate)
+    if (!next) {
+      root.nextKey = ""
+      root.nextAt = null
+      root.nextIsTomorrow = false
+      root.soon = false
+      eventTimer.stop()
+      soonTimer.stop()
+      return
+    }
+    root.nextKey = next.key
+    root.nextAt = next.at
+    root.nextIsTomorrow = !!next.isTomorrow
+    root.armEventTimer(nowDate)
+    root.armSoonTimer(nowDate)
+  }
+
+  function sendNotification(prayerKey) {
+    if (!prayerKey) return
+    var title = Model.neutralizeMarkup(strings.t("notify.title"))
+    var prayerLabel = Model.neutralizeMarkup(strings.t("prayer." + prayerKey))
+    var body = Model.neutralizeMarkup(strings.t("notify.body").arg(prayerLabel))
+    notifyProc.running = false
+    notifyProc.command = ["omarchy-notification-send", title, body]
+    notifyProc.running = true
+  }
+
+  onSettingsChanged: {
+    if (!root.initialized) return
+    var resolved = Model.resolveLocation(root.settings || {})
+    if (!root.location
+      || resolved.latitude !== root.location.latitude
+      || resolved.longitude !== root.location.longitude
+      || resolved.timezone !== root.location.timezone) {
+      root.refresh()
+    } else if (resolved.name !== root.location.name) {
+      root.location = resolved
+    }
+  }
+
+  Component.onCompleted: {
+    initialized = true
+    scheduleMidnight()
+    refresh()
+  }
+
+  Process {
+    id: todayProc
+    property string pendingDayKey: ""
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var parsed = Model.parseTimings(text)
+        if (!parsed) {
+          root.handleFetchFailure()
+          return
+        }
+        root.today = parsed
+        root.todayKey = todayProc.pendingDayKey
+        root.loading = false
+        root.fetchFailed = false
+        root.errorText = ""
+        root.retryCount = 0
+        root.recompute()
+        root.startTomorrowFetch()
+      }
+    }
+  }
+
+  Process {
+    id: tomorrowProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var parsed = Model.parseTimings(text)
+        if (!parsed) return
+        root.tomorrow = parsed
+        root.recompute()
+      }
+    }
+  }
+
+  Process {
+    id: notifyProc
+  }
+
+  Timer {
+    id: ticker
+    interval: 15000
+    repeat: true
+    triggeredOnStart: true
+    running: root.opened || button.tooltipHovered
+    onTriggered: root.now = new Date()
+  }
+
+  Timer {
+    id: soonTimer
+    repeat: false
+    onTriggered: {
+      var nowDate = new Date()
+      root.now = nowDate
+      if (root.nextAt && (root.nextAt.getTime() - nowDate.getTime()) <= root.soonWindowMs) {
+        root.soon = true
+      } else {
+        root.armSoonTimer(nowDate)
+      }
+    }
+  }
+
+  Timer {
+    id: eventTimer
+    repeat: false
+    onTriggered: {
+      var nowDate = new Date()
+      root.now = nowDate
+      if (root.nextAt && root.nextKey !== "") {
+        var delta = nowDate.getTime() - root.nextAt.getTime()
+        if (delta >= -2000 && delta <= 2 * 60 * 1000) {
+          var notifyId = Model.dateKey(root.nextAt) + ":" + root.nextKey
+          if (root.lastNotifiedKey !== notifyId) {
+            root.lastNotifiedKey = notifyId
+            if (Model.notifyEnabled(root.settings, root.nextKey)) {
+              root.sendNotification(root.nextKey)
+            }
+          }
+        }
+      }
+      root.recompute()
+    }
+  }
+
+  Timer {
+    id: midnightTimer
+    repeat: false
+    onTriggered: {
+      root.scheduleMidnight()
+      root.refresh()
+    }
+  }
+
+  Timer {
+    id: retryTimer
+    repeat: false
+    onTriggered: root.refresh()
+  }
+
+  WidgetButton {
+    id: button
+    anchors.fill: parent
+    bar: root.bar
+    text: root.barLabel
+    tooltipText: root.tooltipLabel
+    active: root.soon
+    activeColor: Commons.Color.accent
+    onPressed: function(mouseButton) {
+      if (mouseButton === Qt.RightButton) {
+        root.refresh()
+      } else if (mouseButton === Qt.LeftButton) {
+        panel.toggle()
+      }
+    }
+  }
+
+  PrayerPanel {
+    id: panel
+    bar: root.bar
+    hostWidget: root
+    anchorItem: button
+  }
+}
